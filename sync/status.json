@@ -1,11 +1,11 @@
 {
- "at": "2026-11-28T16:52:36.905Z",
+ "at": "2026-11-29T07:23:29.328Z",
  "ok": true,
  "step": "done",
- "found": 2,
- "ready": 1,
- "new": 1,
- "linked": 1,
+ "found": 6,
+ "ready": 6,
+ "new": 5,
+ "linked": 6,
  "fields": [
   "docCode",
   "groupCode",
@@ -39,18 +39,18 @@
   "downloadStatus"
  ],
  "error": "",
- "mp4": 1,
+ "mp4": 6,
  "linkShape": {
   "type": "string",
   "objKeys": [],
   "host": "prod-cn-hls.xbotgo.net",
-  "path": "/hls/v1/*/transcode/*/index.m3u8",
+  "path": "/hls/*/transcode/*/index.m3u8",
   "params": [
    "t",
    "sign"
   ],
   "hasSign": true,
-  "len": 161
+  "len": 158
  },
- "removed": 0
+ "removed": 6
 }

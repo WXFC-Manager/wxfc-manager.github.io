@@ -1,10 +1,10 @@
 {
- "at": "2026-11-29T07:23:29.328Z",
+ "at": "2026-11-29T16:56:06.917Z",
  "ok": true,
  "step": "done",
  "found": 6,
  "ready": 6,
- "new": 5,
+ "new": 0,
  "linked": 6,
  "fields": [
   "docCode",
@@ -40,17 +40,5 @@
  ],
  "error": "",
  "mp4": 6,
- "linkShape": {
-  "type": "string",
-  "objKeys": [],
-  "host": "prod-cn-hls.xbotgo.net",
-  "path": "/hls/*/transcode/*/index.m3u8",
-  "params": [
-   "t",
-   "sign"
-  ],
-  "hasSign": true,
-  "len": 158
- },
- "removed": 6
+ "removed": 0
 }

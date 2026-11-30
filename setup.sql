@@ -177,21 +177,22 @@ revoke all on function _unpaid(bigint) from public, anon, authenticated;
 
 create or replace function _mlab(ym text) returns text language sql immutable as $$ select split_part(ym,'-',2)::int||'월' $$;
 
--- 하루 한 번(오전 9시 이후 첫 접속 때): 미납 알림 · 박탈 1주일 전 경고 · 3개월 미납 일반 회원 게스트 전환
+-- 하루 한 번(오전 9시 이후 첫 접속 때): 미납 알림(항상) · [자동 강등 켜짐일 때] 박탈 1주일 전 경고 · 3개월 미납 일반 회원 게스트 전환
 create or replace function _dues_daily() returns void language plpgsql security definer set search_path=public as $$
 declare t date := (now() at time zone 'Asia/Shanghai')::date; cm text := to_char(t,'YYYY-MM'); d int := extract(day from t)::int;
- m members; u text[]; risk text[] := '{}'; lst text; off bigint[];
+ m members; u text[]; risk text[] := '{}'; lst text; off bigint[]; auto boolean;
 begin
  if extract(hour from now() at time zone 'Asia/Shanghai') < 9 then return; end if;
+ insert into config values('club', '{"guest_fee":50,"auto_demote":false}') on conflict do nothing;
  update config set v = v || jsonb_build_object('daily_on', t::text)
- where k='club' and coalesce((v->>'auto_demote')::boolean,false) and coalesce(v->>'daily_on','') <> t::text;
+ where k='club' and coalesce(v->>'daily_on','') <> t::text returning coalesce((v->>'auto_demote')::boolean,false) into auto;
  if not found then return; end if;
  off := _ids(array['회장','부회장','총무']);
  for m in select * from members where approved and role <> '게스트' order by id loop
  u := _unpaid(m.id);
  if cardinality(u) = 0 then continue; end if;
  lst := (select string_agg(_mlab(x), ', ') from unnest(u) x);
- if m.role = '회원' and cardinality(u) >= 3 then
+ if auto and m.role = '회원' and cardinality(u) >= 3 then
  update members set role='게스트' where id=m.id;
  insert into dues_pause(member_id, from_ym, to_ym, reason, by_name, guest)
  values(m.id, to_char(t + interval '1 month','YYYY-MM'), '9999-12', '게스트 (회비 미납 3개월)', '자동', true);
@@ -203,7 +204,7 @@ begin
  end if;
  perform _notify(array[m.id], '회비 미납 안내', '미납 '||cardinality(u)||'개월 ('||lst||')'||
  case when m.role='회원' then ' · 3개월 미납 시 회원 자격이 박탈됩니다' else '' end, '#/me/dues');
- if m.role = '회원' and cardinality(u) = 2 and d <= 7 and _due(m.id, cm) = '미납' then
+ if auto and m.role = '회원' and cardinality(u) = 2 and d <= 7 and _due(m.id, cm) = '미납' then
  insert into dues_alerts(member_id, ym, kind) values(m.id, cm, 'warn') on conflict do nothing;
  if found then
  perform _notify(array[m.id], '회원 자격 박탈 예정 (1주일 전)', _mlab(cm)||' 회비를 '||_mlab(cm)||' 7일까지 내지 않으면 '||_mlab(cm)||' 8일에 회원 자격이 박탈됩니다', '#/me/dues');

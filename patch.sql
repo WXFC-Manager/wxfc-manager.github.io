@@ -1,5 +1,8 @@
--- 회비 미납 자동 관리 · 게스트 패치
+-- 패치: 회비 미납 자동 관리 · 게스트 · 매일 09:05 자동 실행 · 개발자(최고 관리자)
 set search_path=public, extensions;
+alter table members add column if not exists dev boolean default false;
+-- 처음 한 번: 지금 회장 계정을 개발자(최고 관리자)로 지정 — 이후 회장이 바뀌어도 관리 권한 유지
+update members set dev=true where role='회장' and approved and not exists(select 1 from members where dev);
 -- 회비 미납 자동 관리 (회칙 제5조: 매월 첫째 주 납부 · 3회 이상 미납 시 권리 박탈)
 alter table dues_pause add column if not exists guest boolean default false;  -- 게스트 기간 (회비 안 쌓임)
 create table if not exists dues_alerts(member_id bigint references members(id) on delete cascade, ym text, kind text,
@@ -83,16 +86,16 @@ do $cron$ begin
 exception when others then raise notice '자동 실행 예약 실패 (앱 접속 때 처리로 대신함): %', sqlerrm;
 end $cron$;
 
-
 create or replace function api(p_token text, p_action text, p_d jsonb default '{}') returns jsonb
 language plpgsql security definer set search_path=public, extensions as $$
-declare me members; p pays; mt meets; ok boolean; n int; xid bigint; ns text; staff boolean; vadm boolean; pid bigint; amt numeric;
+declare me members; adm boolean; p pays; mt meets; ok boolean; n int; xid bigint; ns text; staff boolean; vadm boolean; pid bigint; amt numeric;
 begin
  select m.* into me from sessions s join members m on m.id = s.member_id
  where s.token::text = p_token and m.approved and s.created_at > now() - interval '180 days';  -- 로그인 유효기간 180일
  if me.id is null then return jsonb_build_object('err','다른 기기에서 로그인했거나 로그인이 해제되었습니다. 다시 로그인해 주세요','auth',true); end if;
  staff := me.role in ('회장','부회장','총무','감독','코치');
- vadm := me.role = '회장' or coalesce(me.video_admin, false);  -- 영상 관리: 회장 + 회장이 지정한 사람
+ adm := me.role = '회장' or coalesce(me.dev, false);  -- 시스템 관리: 회장 + 개발자(최고 관리자, 회장이 바뀌어도 유지)
+ vadm := adm or coalesce(me.video_admin, false);  -- 영상 관리: 회장·개발자 + 회장이 지정한 사람
  p_d := coalesce(p_d,'{}');
  perform _elect_apply();
  perform _dues_daily();
@@ -143,7 +146,7 @@ begin
  'year_amount', coalesce((select (v->>'year_amount')::numeric from config where k='dues'),0),
  'year_deadline', (select v->>'year_deadline' from config where k='dues'),
  'club', (select v - 'daily_on' from config where k='club'),
- 'risk', case when me.role in ('회장','부회장','총무') then _dues_risk() end,
+ 'risk', case when me.role in ('회장','부회장','총무') or adm then _dues_risk() end,
  'list', coalesce((select jsonb_agg(jsonb_build_object('id',m.id,'name',m.name,'role',m.role,
  'status', _due(m.id, ns), 'exempt', coalesce(m.dues_exempt,false), 'note', coalesce(m.dues_note,''),
  'pause', (select jsonb_build_object('id',z.id,'from',z.from_ym,'to',z.to_ym,'reason',z.reason) from dues_pause z
@@ -242,7 +245,7 @@ begin
  return jsonb_build_object('ok',true);
 
  when 'backup' then
- if me.role <> '회장' then return _err('회장만 백업할 수 있습니다'); end if;
+ if not adm then return _err('회장만 백업할 수 있습니다'); end if;
  return jsonb_build_object('app','WXFC','version',1,'at',now(),
  'members', (select coalesce(jsonb_agg(to_jsonb(x) - 'pw' order by x.id),'[]'::jsonb) from members x),
  'pays',    (select coalesce(jsonb_agg(to_jsonb(x) order by x.id),'[]'::jsonb) from pays x),
@@ -333,7 +336,7 @@ begin
  return jsonb_build_object('ok',true);
 
  when 'syncKey' then
- if me.role not in ('회장','부회장') then return _err('회장·부회장만 설정할 수 있습니다'); end if;
+ if me.role not in ('회장','부회장') and not adm then return _err('회장·부회장만 설정할 수 있습니다'); end if;
  if coalesce(p_d->>'hash','') !~ '^[0-9a-f]{64}$' then return _err('잘못된 키'); end if;
  insert into config values('sync_key', jsonb_build_object('hash', p_d->>'hash', 'at', now(), 'by', me.name))
  on conflict(k) do update set v=excluded.v;
@@ -527,8 +530,8 @@ begin
  'club', (select v - 'daily_on' from config where k='club'));
 
  when 'clubSet' then
- if me.role not in ('회장','총무') then return _err('회장·총무만 바꿀 수 있습니다'); end if;
- if p_d ? 'auto_demote' and me.role <> '회장' then return _err('자동 강등은 회장만 켜고 끌 수 있습니다'); end if;
+ if me.role not in ('회장','총무') and not adm then return _err('회장·총무만 바꿀 수 있습니다'); end if;
+ if p_d ? 'auto_demote' and not adm then return _err('자동 강등은 회장만 켜고 끌 수 있습니다'); end if;
  if p_d ? 'guest_fee' and (coalesce(p_d->>'guest_fee','') !~ '^\d{1,5}(\.\d{1,2})?$') then return _err('참가비를 숫자로 입력하세요'); end if;
  insert into config values('club', '{"guest_fee":50,"auto_demote":false}') on conflict do nothing;
  update config set v = v
@@ -538,7 +541,7 @@ begin
  return jsonb_build_object('ok',true);
 
  when 'setRules' then
- if me.role not in ('회장','총무') then return _err('회장·총무만 회칙을 등록할 수 있습니다'); end if;
+ if me.role not in ('회장','총무') and not adm then return _err('회장·총무만 회칙을 등록할 수 있습니다'); end if;
  insert into config values('rules', jsonb_build_object('name',p_d->>'name','url',p_d->>'url','at',now(),'by',me.name))
  on conflict(k) do update set v=excluded.v;
  perform _notify(_ids(null), '회칙 갱신', coalesce(p_d->>'name','회칙'), '#/org');
@@ -729,7 +732,7 @@ begin
  return jsonb_build_object('ok',true);
 
  when 'setNote' then
- if me.role <> '회장' then return _err('회장만 수정할 수 있습니다'); end if;
+ if not adm then return _err('회장만 수정할 수 있습니다'); end if;
  insert into config values('admin_note', jsonb_build_object('text',coalesce(p_d->>'text','')))
  on conflict(k) do update set v=excluded.v;
  return jsonb_build_object('ok',true);
@@ -738,20 +741,21 @@ begin
  return jsonb_build_object(
  'notis', coalesce((select jsonb_agg(t) from (select id,title,body,link,read,created_at from notis
  where to_id=me.id order by created_at desc limit 50) t),'[]'::jsonb),
- 'users', case when me.role='회장' then coalesce((select jsonb_agg(t) from (
- select id,name,role,position,approved,coalesce(video_admin,false) video_admin,photo from members order by approved, id) t),'[]'::jsonb) else '[]'::jsonb end,
- 'note', case when me.role='회장' then (select v->>'text' from config where k='admin_note') end,
- 'sync', case when me.role in ('회장','부회장') then jsonb_build_object('key_at', (select v->>'at' from config where k='sync_key'),
+ 'users', case when adm then coalesce((select jsonb_agg(t) from (
+ select id,name,role,position,approved,coalesce(video_admin,false) video_admin,photo,coalesce(dev,false) dev from members order by approved, id) t),'[]'::jsonb) else '[]'::jsonb end,
+ 'note', case when adm then (select v->>'text' from config where k='admin_note') end,
+ 'sync', case when me.role in ('회장','부회장') or adm then jsonb_build_object('key_at', (select v->>'at' from config where k='sync_key'),
  'status', (select v from config where k='video_sync_status'), 'count', (select count(*) from videos where sign is not null)) end,
- 'storage', case when me.role='회장' then (select coalesce(sum((o.metadata->>'size')::bigint),0) from storage.objects o where o.bucket_id='files') end);
+ 'storage', case when adm then (select coalesce(sum((o.metadata->>'size')::bigint),0) from storage.objects o where o.bucket_id='files') end);
 
  when 'readAll' then
  update notis set read=true where to_id=me.id and not read;
  return jsonb_build_object('ok',true);
 
  when 'setUser' then
- if me.role <> '회장' then return _err('회장만 회원을 관리할 수 있습니다'); end if;
+ if not adm then return _err('회장만 회원을 관리할 수 있습니다'); end if;
  xid := (p_d->>'id')::bigint;
+ if not coalesce(me.dev,false) and coalesce((select dev from members where id=xid),false) then return _err('개발자(최고 관리자) 계정은 바꿀 수 없습니다'); end if;
  if p_d ? 'approved' then
  update members set approved=true where id=xid;
  perform _notify(array[xid], '가입 승인', '축구회 가입이 승인되었습니다', '#/');
@@ -776,7 +780,7 @@ begin
  update dues_pause set to_ym = to_char(now() at time zone 'Asia/Shanghai','YYYY-MM') where member_id=xid and guest and to_ym='9999-12';
  delete from dues_pause where member_id=xid and guest and from_ym > to_ym;
  end if;
- if p_d->>'role' = '회장' then update members set role='회원' where id=me.id; end if;
+ if p_d->>'role' = '회장' then update members set role='회원' where role='회장' and id <> xid; end if;  -- 회장은 한 명: 기존 회장은 회원으로
  perform _notify(array[xid], '역할 변경', (p_d->>'role')||'(으)로 지정되었습니다', '#/me');
  end if;
  if p_d ? 'pw' then
@@ -787,7 +791,8 @@ begin
  return jsonb_build_object('ok',true);
 
  when 'delUser' then
- if me.role <> '회장' then return _err('회장만 삭제할 수 있습니다'); end if;
+ if not adm then return _err('회장만 삭제할 수 있습니다'); end if;
+ if coalesce((select dev from members where id=(p_d->>'id')::bigint),false) then return _err('개발자(최고 관리자) 계정은 삭제할 수 없습니다'); end if;
  if (p_d->>'id')::bigint = me.id then return _err('본인은 삭제할 수 없습니다'); end if;
  delete from members where id=(p_d->>'id')::bigint;
  return jsonb_build_object('ok',true);
@@ -830,4 +835,5 @@ begin
  end case;
 end $$;
 grant execute on function api(text,text,jsonb) to anon, authenticated;
-select '설치 완료' || case when exists(select 1 from pg_extension where extname='pg_cron') then ' · 매일 09:05 자동 실행 예약됨' else ' · 자동 실행 예약 안 됨' end as result;
+select '설치 완료' || case when exists(select 1 from pg_extension where extname='pg_cron') then ' · 매일 09:05 자동 실행 예약됨' else ' · 자동 실행 예약 안 됨' end
+ || ' · 최고 관리자: ' || coalesce((select string_agg(name, ', ') from members where dev), '없음') as result;

@@ -96,6 +96,7 @@ alter table members add column if not exists dues_exempt boolean default false;
 alter table members add column if not exists dues_note text default '';
 alter table members add column if not exists video_admin boolean default false;
 alter table members add column if not exists photo text;  -- 프로필 사진 주소 (없으면 축구회 로고)  -- 영상 관리 권한 (회장이 지정)
+alter table members add column if not exists dev boolean default false;  -- 개발자(최고 관리자): 회장이 바뀌어도 관리 권한 유지, Supabase에서만 지정
 create table if not exists dues_pause(
  id bigint generated always as identity primary key, member_id bigint references members(id) on delete cascade,
  from_ym text, to_ym text, reason text default '', by_name text, created_at timestamptz default now());

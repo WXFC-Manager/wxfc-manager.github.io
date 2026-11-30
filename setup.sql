@@ -225,6 +225,14 @@ create or replace function _dues_risk() returns jsonb language sql stable securi
  from (select id, name, _unpaid(id) u from members where approved and role='회원') t where cardinality(u) >= 2 $$;
 revoke all on function _dues_risk() from public, anon, authenticated;
 
+-- 매일 09:05(중국 시간) 자동 실행 — 아무도 앱을 안 열어도 미납 알림·자동 강등이 정해진 시간에 처리됨 (Supabase pg_cron)
+do $cron$ begin
+ create extension if not exists pg_cron with schema pg_catalog;
+ perform cron.schedule('wxfc-dues-daily', '5 1 * * *', 'select public._dues_daily()');
+exception when others then raise notice '자동 실행 예약 실패 (앱 접속 때 처리로 대신함): %', sqlerrm;
+end $cron$;
+
+
 -- XbotGo 자동 연동: GitHub 자동 작업이 '동기화 키'로만 호출 (키 원문은 GitHub 금고에만, 여기엔 해시만 저장)
 -- 경기 영상 자동 연결: 경기 시작 ~ 경기 종료 후 1일 안에 찍힌 영상 → 그 경기 (경기 전 영상은 연결 안 함)
 -- (경기 종료 시각은 따로 없어서 '시작 + 3시간'으로 봄. 여러 경기에 걸리면 영상 직전에 시작한 경기)

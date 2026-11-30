@@ -76,6 +76,14 @@ create or replace function _dues_risk() returns jsonb language sql stable securi
  from (select id, name, _unpaid(id) u from members where approved and role='회원') t where cardinality(u) >= 2 $$;
 revoke all on function _dues_risk() from public, anon, authenticated;
 
+-- 매일 09:05(중국 시간) 자동 실행 — 아무도 앱을 안 열어도 미납 알림·자동 강등이 정해진 시간에 처리됨 (Supabase pg_cron)
+do $cron$ begin
+ create extension if not exists pg_cron with schema pg_catalog;
+ perform cron.schedule('wxfc-dues-daily', '5 1 * * *', 'select public._dues_daily()');
+exception when others then raise notice '자동 실행 예약 실패 (앱 접속 때 처리로 대신함): %', sqlerrm;
+end $cron$;
+
+
 create or replace function api(p_token text, p_action text, p_d jsonb default '{}') returns jsonb
 language plpgsql security definer set search_path=public, extensions as $$
 declare me members; p pays; mt meets; ok boolean; n int; xid bigint; ns text; staff boolean; vadm boolean; pid bigint; amt numeric;
@@ -822,4 +830,4 @@ begin
  end case;
 end $$;
 grant execute on function api(text,text,jsonb) to anon, authenticated;
-select '설치 완료' as result;
+select '설치 완료' || case when exists(select 1 from pg_extension where extname='pg_cron') then ' · 매일 09:05 자동 실행 예약됨' else ' · 자동 실행 예약 안 됨' end as result;

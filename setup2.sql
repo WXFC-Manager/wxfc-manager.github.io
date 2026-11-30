@@ -441,7 +441,9 @@ begin
 
  when 'org' then
  return jsonb_build_object(
- 'users', coalesce((select jsonb_agg(t) from (select id,name,role,position,photo from members where approved and not coalesce(dev,false) order by id) t),'[]'::jsonb),
+ 'users', coalesce((select jsonb_agg(t) from (select id,name,role,position,photo,
+ case when birth is not null then extract(year from age((now() at time zone 'Asia/Shanghai')::date, birth))::int end age  -- 만 나이만 공개 (생년월일은 비공개)
+ from members where approved and not coalesce(dev,false) order by id) t),'[]'::jsonb),
  'rules', (select v from config where k='rules'),
  'club', (select v - 'daily_on' from config where k='club'));
 

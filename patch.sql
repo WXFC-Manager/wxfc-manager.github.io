@@ -1,27 +1,5 @@
--- 패치: 회원가입·내정보 생년월일
+-- 패치: 조직도에 회원 나이(만 나이) 표시
 set search_path=public, extensions;
-alter table members add column if not exists birth date;
-drop function if exists register(text,text,text);
-create or replace function register(p_name text, p_pw text, p_photo text default null, p_birth text default null) returns jsonb
-language plpgsql security definer set search_path=public, extensions as $$
-declare n int; m members; b date;
-begin
- p_name := trim(coalesce(p_name,''));
- if nullif(p_birth,'') is not null then
- if p_birth !~ '^\d{4}-\d{2}-\d{2}$' then return _err('생년월일을 다시 확인하세요'); end if;
- b := p_birth::date;
- if b < date '1930-01-01' or b > current_date then return _err('생년월일을 다시 확인하세요'); end if;
- end if;
- if not _photo_ok(nullif(p_photo,'')) then p_photo := null; end if;
- if p_name = '' or length(coalesce(p_pw,'')) < 4 then return _err('이름과 비밀번호(4자 이상)를 입력하세요'); end if;
- if exists(select 1 from members where name = p_name) then return _err('이미 등록된 이름입니다'); end if;
- select count(*) into n from members;
- insert into members(name,pw,role,approved,photo,birth)
- values(p_name, crypt(p_pw, gen_salt('bf')), case when n=0 then '회장' else '회원' end, n=0, nullif(p_photo,''), b) returning * into m;
- if n > 0 then perform _notify(_ids(array['회장']), '가입 신청', m.name||'님이 가입을 신청했습니다', '#/me'); end if;
- return jsonb_build_object('ok',true,'approved',m.approved);
-end $$;
-
 create or replace function api(p_token text, p_action text, p_d jsonb default '{}') returns jsonb
 language plpgsql security definer set search_path=public, extensions as $$
 declare me members; adm boolean; p pays; mt meets; ok boolean; n int; xid bigint; ns text; staff boolean; vadm boolean; pid bigint; amt numeric;
@@ -461,7 +439,9 @@ begin
 
  when 'org' then
  return jsonb_build_object(
- 'users', coalesce((select jsonb_agg(t) from (select id,name,role,position,photo from members where approved and not coalesce(dev,false) order by id) t),'[]'::jsonb),
+ 'users', coalesce((select jsonb_agg(t) from (select id,name,role,position,photo,
+ case when birth is not null then extract(year from age((now() at time zone 'Asia/Shanghai')::date, birth))::int end age  -- 만 나이만 공개 (생년월일은 비공개)
+ from members where approved and not coalesce(dev,false) order by id) t),'[]'::jsonb),
  'rules', (select v from config where k='rules'),
  'club', (select v - 'daily_on' from config where k='club'));
 
@@ -776,5 +756,5 @@ begin
  else return _err('알 수 없는 요청');
  end case;
 end $$;
-grant execute on function register(text,text,text,text), api(text,text,jsonb) to anon, authenticated;
+grant execute on function api(text,text,jsonb) to anon, authenticated;
 select '설치 완료' as result;

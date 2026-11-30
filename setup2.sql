@@ -196,7 +196,7 @@ begin
  'att', coalesce((select jsonb_agg(jsonb_build_object('name',a.member_name,'status',a.status) order by a.at)
  from attends a where a.match_id=x.id),'[]'::jsonb),
  'mine', (select status from attends where match_id=x.id and member_id=me.id),
- 'missing', coalesce((select jsonb_agg(m.name order by m.id) from members m where m.approved and not coalesce(m.dev,false)
+ 'missing', coalesce((select jsonb_agg(m.name order by m.id) from members m where m.approved and not coalesce(m.dev,false) and m.left_at is null
  and not exists(select 1 from attends a where a.match_id=x.id and a.member_id=m.id)),'[]'::jsonb))
  from matches x where x.id=(p_d->>'id')::bigint);
 
@@ -384,7 +384,7 @@ begin
  'votes', coalesce((select jsonb_agg(jsonb_build_object('name',v.member_name,'choice',v.choice,'at',v.at) order by v.at)
  from votes v where v.poll_id=pl.id),'[]'::jsonb),
  'mine', (select choice from votes where poll_id=pl.id and member_id=me.id),
- 'missing', coalesce((select jsonb_agg(m.name order by m.id) from members m where m.approved and not coalesce(m.dev,false)
+ 'missing', coalesce((select jsonb_agg(m.name order by m.id) from members m where m.approved and not coalesce(m.dev,false) and m.left_at is null
  and not exists(select 1 from votes v where v.poll_id=pl.id and v.member_id=m.id)),'[]'::jsonb))
  from polls pl where pl.id=(p_d->>'id')::bigint);
 
@@ -443,7 +443,7 @@ begin
  return jsonb_build_object(
  'users', coalesce((select jsonb_agg(t) from (select id,name,role,position,photo,
  case when birth is not null then extract(year from age((now() at time zone 'Asia/Shanghai')::date, birth))::int end age  -- 만 나이만 공개 (생년월일은 비공개)
- from members where approved and not coalesce(dev,false) order by id) t),'[]'::jsonb),
+ from members where approved and not coalesce(dev,false) and left_at is null order by id) t),'[]'::jsonb),
  'rules', (select v from config where k='rules'),
  'club', (select v - 'daily_on' from config where k='club'));
 
@@ -554,7 +554,7 @@ begin
  return (select jsonb_build_object(
  'e', to_jsonb(e) || jsonb_build_object('phase', _ephase(e)),
  'notice', (select jsonb_build_object('id',n.id,'body',n.body) from notices n where n.election_id=e.id limit 1),
- 'members', coalesce((select jsonb_agg(jsonb_build_object('id',m.id,'name',m.name,'photo',m.photo,'role',m.role) order by m.name) from members m where m.approved and not coalesce(m.dev,false)),'[]'::jsonb),
+ 'members', coalesce((select jsonb_agg(jsonb_build_object('id',m.id,'name',m.name,'photo',m.photo,'role',m.role) order by m.name) from members m where m.approved and not coalesce(m.dev,false) and m.left_at is null),'[]'::jsonb),
  'mine', coalesce((select jsonb_object_agg(x.position, x.candidate_id) from nominations x where x.election_id=e.id and x.member_id=me.id),'{}'::jsonb),
  'mine_reason', (select x.reason from nominations x where x.election_id=e.id and x.member_id=me.id limit 1),
  'mine_named', (select bool_or(x.named) from nominations x where x.election_id=e.id and x.member_id=me.id),
@@ -568,7 +568,7 @@ begin
  from candidates c join members m on m.id=c.candidate_id where c.election_id=e.id and c.round=e.round),'[]'::jsonb),
  'voted', exists(select 1 from voted v where v.election_id=e.id and v.round=e.round and v.member_id=me.id),
  'turnout', (select count(*) from voted v where v.election_id=e.id and v.round=e.round),
- 'total', (select count(*) from members where approved and not coalesce(dev,false)),
+ 'total', (select count(*) from members where approved and not coalesce(dev,false) and left_at is null),
  'result', case when _ephase(e)='result' and e.round > 0 then _eresult(e.id) end)
  from elections e where e.id=(p_d->>'id')::bigint);
 
@@ -666,7 +666,7 @@ begin
  'notis', coalesce((select jsonb_agg(t) from (select id,title,body,link,read,created_at from notis
  where to_id=me.id order by created_at desc limit 50) t),'[]'::jsonb),
  'users', case when adm then coalesce((select jsonb_agg(t) from (
- select id,name,role,position,approved,coalesce(video_admin,false) video_admin,photo,coalesce(dev,false) dev,birth from members order by approved, id) t),'[]'::jsonb) else '[]'::jsonb end,
+ select id,name,role,position,approved,coalesce(video_admin,false) video_admin,photo,coalesce(dev,false) dev,birth,left_at,back_no,size,coalesce(pw_reset,false) pw_reset from members order by approved, id) t),'[]'::jsonb) else '[]'::jsonb end,
  'note', case when adm then (select v->>'text' from config where k='admin_note') end,
  'sync', case when me.role in ('회장','부회장') or adm then jsonb_build_object('key_at', (select v->>'at' from config where k='sync_key'),
  'status', (select v from config where k='video_sync_status'), 'count', (select count(*) from videos where sign is not null)) end,
@@ -709,7 +709,7 @@ begin
  end if;
  if p_d ? 'pw' then
  if length(coalesce(p_d->>'pw','')) < 4 then return _err('비밀번호는 4자 이상'); end if;
- update members set pw=crypt(p_d->>'pw', gen_salt('bf')) where id=xid;
+ update members set pw=crypt(p_d->>'pw', gen_salt('bf')), pw_reset=true where id=xid;
  delete from sessions where member_id=xid;
  end if;
  return jsonb_build_object('ok',true);
@@ -724,7 +724,14 @@ begin
  when 'setPw' then
  if me.pw <> crypt(coalesce(p_d->>'old',''), me.pw) then return _err('현재 비밀번호가 틀립니다'); end if;
  if length(coalesce(p_d->>'new','')) < 4 then return _err('새 비밀번호는 4자 이상'); end if;
- update members set pw=crypt(p_d->>'new', gen_salt('bf')) where id=me.id;
+ update members set pw=crypt(p_d->>'new', gen_salt('bf')), pw_reset=false where id=me.id;
+ return jsonb_build_object('ok',true);
+
+ when 'setPwFirst' then  -- 초기 비밀번호(관리자가 정한 비밀번호)로 들어온 첫 로그인 때만: 현재 비밀번호 없이 변경
+ if not coalesce(me.pw_reset,false) then return _err('비밀번호 변경 메뉴를 이용하세요'); end if;
+ if length(coalesce(p_d->>'new','')) < 4 then return _err('새 비밀번호는 4자 이상'); end if;
+ if p_d->>'new' = '1234' then return _err('초기 비밀번호(1234)와 다른 비밀번호로 바꿔 주세요'); end if;
+ update members set pw=crypt(p_d->>'new', gen_salt('bf')), pw_reset=false where id=me.id;
  return jsonb_build_object('ok',true);
 
  when 'reqs' then

@@ -97,6 +97,10 @@ alter table members add column if not exists dues_note text default '';
 alter table members add column if not exists video_admin boolean default false;
 alter table members add column if not exists photo text;  -- 프로필 사진 주소 (없으면 축구회 로고)  -- 영상 관리 권한 (회장이 지정)
 alter table members add column if not exists birth date;  -- 생년월일 (선택 입력, 본인·회장·root만 봄)
+alter table members add column if not exists left_at date;   -- 탈퇴일: 기록은 남기고 명단·알림·로그인에서 제외
+alter table members add column if not exists back_no text;   -- 등번호
+alter table members add column if not exists size text;      -- 유니폼 사이즈
+alter table members add column if not exists pw_reset boolean default false;  -- 초기 비밀번호: 첫 로그인 때 변경 안내
 alter table members add column if not exists dev boolean default false;  -- 최고 관리자(root, 유지보수용): 회원 명단·회비·알림에서 빠지고 관리 권한만 가짐. Supabase SQL에서 set_root('비밀번호')로만 만들기
 create table if not exists dues_pause(
  id bigint generated always as identity primary key, member_id bigint references members(id) on delete cascade,
@@ -146,7 +150,7 @@ alter table attends enable row level security;
 create or replace function _hist(m members, a text, c text) returns jsonb language sql stable as $$
  select jsonb_build_array(jsonb_build_object('who',m.name,'role',m.role,'act',a,'comment',coalesce(c,''),'at',now())) $$;
 create or replace function _ids(roles text[]) returns bigint[] language sql stable security definer set search_path=public as $$
- select coalesce(array_agg(id),'{}') from members where approved and not coalesce(dev,false) and (roles is null or role = any(roles)) $$;
+ select coalesce(array_agg(id),'{}') from members where approved and not coalesce(dev,false) and left_at is null and (roles is null or role = any(roles)) $$;
 create or replace function _notify(ids bigint[], t text, b text, l text) returns void language sql security definer set search_path=public as $$
  insert into notis(to_id,title,body,link) select distinct x,t,b,l from unnest(ids) x where x is not null $$;
 create or replace function _err(m text) returns jsonb language sql immutable as $$ select jsonb_build_object('err',m) $$;
@@ -164,6 +168,7 @@ create or replace function _due(mid bigint, p_ym text) returns text language sql
  when (select to_char(created_at at time zone 'Asia/Shanghai','YYYY-MM') from members where id=mid) > p_ym then '해당없음'
  when exists(select 1 from dues d where d.member_id=mid and d.ym=left(p_ym,4) and d.status='연납') then '연납'
  when exists(select 1 from dues d where d.member_id=mid and d.ym=p_ym) then (select d.status from dues d where d.member_id=mid and d.ym=p_ym)
+ when (select to_char(left_at,'YYYY-MM') from members where id=mid) <= p_ym then '해당없음'  -- 탈퇴한 달부터
  when exists(select 1 from dues_pause z where z.member_id=mid and coalesce(z.guest,false) and p_ym between z.from_ym and z.to_ym) then '해당없음'
  when coalesce((select dues_exempt from members where id=mid), false) then '면제대상'
  when exists(select 1 from dues_pause z where z.member_id=mid and p_ym between z.from_ym and z.to_ym) then '일시중단'
@@ -342,6 +347,7 @@ begin
  return _err('이름 또는 비밀번호가 틀립니다 ('||(coalesce(m.fail_count,0)+1)||'/5)');
  end if;
  update members set fail_count = 0, lock_until = null where id = m.id;
+ if m.left_at is not null then return _err('탈퇴 처리된 회원입니다. 회장에게 문의하세요'); end if;
  if not m.approved then return _err('회장 승인 대기 중입니다'); end if;
  -- 중복 로그인 방지: 다른 기기의 로그인은 자동 해제
  if exists(select 1 from sessions where member_id = m.id) then

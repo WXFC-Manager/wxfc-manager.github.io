@@ -1,8 +1,10 @@
--- 패치: 회비 미납 자동 관리 · 게스트 · 매일 09:05 자동 실행 · 개발자(최고 관리자)
+-- 패치: 회비 미납 자동 관리 · 게스트 · 매일 09:05 자동 실행 · 최고 관리자(root)
 set search_path=public, extensions;
 alter table members add column if not exists dev boolean default false;
--- 처음 한 번: 지금 회장 계정을 개발자(최고 관리자)로 지정 — 이후 회장이 바뀌어도 관리 권한 유지
-update members set dev=true where role='회장' and approved and not exists(select 1 from members where dev);
+update members set dev=false where dev and name <> 'root';  -- 최고 관리자는 root 계정 하나만
+create or replace function _ids(roles text[]) returns bigint[] language sql stable security definer set search_path=public as $$
+ select coalesce(array_agg(id),'{}') from members where approved and not coalesce(dev,false) and (roles is null or role = any(roles)) $$;
+
 -- 회비 미납 자동 관리 (회칙 제5조: 매월 첫째 주 납부 · 3회 이상 미납 시 권리 박탈)
 alter table dues_pause add column if not exists guest boolean default false;  -- 게스트 기간 (회비 안 쌓임)
 create table if not exists dues_alerts(member_id bigint references members(id) on delete cascade, ym text, kind text,
@@ -12,6 +14,7 @@ insert into config values('club', '{"guest_fee":50,"auto_demote":false}') on con
 -- 회원의 그 달 회비 상태: 가입 전 달은 해당없음, 연납 > 그 달 기록(납부·면제) > 면제 대상 > 일시중단 > 미납
 create or replace function _due(mid bigint, p_ym text) returns text language sql stable security definer set search_path=public as $$
  select case
+ when coalesce((select dev from members where id=mid), false) then '해당없음'  -- 최고 관리자(root) 계정은 회비 대상 아님
  when (select to_char(created_at at time zone 'Asia/Shanghai','YYYY-MM') from members where id=mid) > p_ym then '해당없음'
  when exists(select 1 from dues d where d.member_id=mid and d.ym=left(p_ym,4) and d.status='연납') then '연납'
  when exists(select 1 from dues d where d.member_id=mid and d.ym=p_ym) then (select d.status from dues d where d.member_id=mid and d.ym=p_ym)
@@ -78,6 +81,19 @@ create or replace function _dues_risk() returns jsonb language sql stable securi
  select coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'months',to_jsonb(u)) order by cardinality(u) desc, name),'[]'::jsonb)
  from (select id, name, _unpaid(id) u from members where approved and role='회원') t where cardinality(u) >= 2 $$;
 revoke all on function _dues_risk() from public, anon, authenticated;
+
+-- 최고 관리자(root) 계정 만들기·비밀번호 바꾸기: Supabase SQL Editor에서만 실행 →  select set_root('원하는 비밀번호');
+-- (비밀번호를 공개 저장소에 적지 않기 위해 직접 입력)
+create or replace function set_root(p_pw text) returns text language plpgsql security definer set search_path=public, extensions as $$
+begin
+ if length(coalesce(p_pw,'')) < 4 then return '비밀번호는 4자 이상'; end if;
+ update members set dev=false where dev and name <> 'root';
+ insert into members(name, pw, role, approved, dev) values('root', crypt(p_pw, gen_salt('bf')), '회원', true, true)
+ on conflict (name) do update set pw=excluded.pw, approved=true, dev=true, role='회원', fail_count=0, lock_until=null;
+ delete from sessions where member_id=(select id from members where name='root');
+ return '최고 관리자 계정 준비 완료: 아이디 root';
+end $$;
+revoke all on function set_root(text) from public, anon, authenticated;
 
 -- 매일 09:05(중국 시간) 자동 실행 — 아무도 앱을 안 열어도 미납 알림·자동 강등이 정해진 시간에 처리됨 (Supabase pg_cron)
 do $cron$ begin
@@ -280,7 +296,7 @@ begin
  'att', coalesce((select jsonb_agg(jsonb_build_object('name',a.member_name,'status',a.status) order by a.at)
  from attends a where a.match_id=x.id),'[]'::jsonb),
  'mine', (select status from attends where match_id=x.id and member_id=me.id),
- 'missing', coalesce((select jsonb_agg(m.name order by m.id) from members m where m.approved
+ 'missing', coalesce((select jsonb_agg(m.name order by m.id) from members m where m.approved and not coalesce(m.dev,false)
  and not exists(select 1 from attends a where a.match_id=x.id and a.member_id=m.id)),'[]'::jsonb))
  from matches x where x.id=(p_d->>'id')::bigint);
 
@@ -468,7 +484,7 @@ begin
  'votes', coalesce((select jsonb_agg(jsonb_build_object('name',v.member_name,'choice',v.choice,'at',v.at) order by v.at)
  from votes v where v.poll_id=pl.id),'[]'::jsonb),
  'mine', (select choice from votes where poll_id=pl.id and member_id=me.id),
- 'missing', coalesce((select jsonb_agg(m.name order by m.id) from members m where m.approved
+ 'missing', coalesce((select jsonb_agg(m.name order by m.id) from members m where m.approved and not coalesce(m.dev,false)
  and not exists(select 1 from votes v where v.poll_id=pl.id and v.member_id=m.id)),'[]'::jsonb))
  from polls pl where pl.id=(p_d->>'id')::bigint);
 
@@ -525,7 +541,7 @@ begin
 
  when 'org' then
  return jsonb_build_object(
- 'users', coalesce((select jsonb_agg(t) from (select id,name,role,position,photo from members where approved order by id) t),'[]'::jsonb),
+ 'users', coalesce((select jsonb_agg(t) from (select id,name,role,position,photo from members where approved and not coalesce(dev,false) order by id) t),'[]'::jsonb),
  'rules', (select v from config where k='rules'),
  'club', (select v - 'daily_on' from config where k='club'));
 
@@ -636,7 +652,7 @@ begin
  return (select jsonb_build_object(
  'e', to_jsonb(e) || jsonb_build_object('phase', _ephase(e)),
  'notice', (select jsonb_build_object('id',n.id,'body',n.body) from notices n where n.election_id=e.id limit 1),
- 'members', coalesce((select jsonb_agg(jsonb_build_object('id',m.id,'name',m.name,'photo',m.photo,'role',m.role) order by m.name) from members m where m.approved),'[]'::jsonb),
+ 'members', coalesce((select jsonb_agg(jsonb_build_object('id',m.id,'name',m.name,'photo',m.photo,'role',m.role) order by m.name) from members m where m.approved and not coalesce(m.dev,false)),'[]'::jsonb),
  'mine', coalesce((select jsonb_object_agg(x.position, x.candidate_id) from nominations x where x.election_id=e.id and x.member_id=me.id),'{}'::jsonb),
  'mine_reason', (select x.reason from nominations x where x.election_id=e.id and x.member_id=me.id limit 1),
  'mine_named', (select bool_or(x.named) from nominations x where x.election_id=e.id and x.member_id=me.id),
@@ -650,7 +666,7 @@ begin
  from candidates c join members m on m.id=c.candidate_id where c.election_id=e.id and c.round=e.round),'[]'::jsonb),
  'voted', exists(select 1 from voted v where v.election_id=e.id and v.round=e.round and v.member_id=me.id),
  'turnout', (select count(*) from voted v where v.election_id=e.id and v.round=e.round),
- 'total', (select count(*) from members where approved),
+ 'total', (select count(*) from members where approved and not coalesce(dev,false)),
  'result', case when _ephase(e)='result' and e.round > 0 then _eresult(e.id) end)
  from elections e where e.id=(p_d->>'id')::bigint);
 
@@ -835,5 +851,4 @@ begin
  end case;
 end $$;
 grant execute on function api(text,text,jsonb) to anon, authenticated;
-select '설치 완료' || case when exists(select 1 from pg_extension where extname='pg_cron') then ' · 매일 09:05 자동 실행 예약됨' else ' · 자동 실행 예약 안 됨' end
- || ' · 최고 관리자: ' || coalesce((select string_agg(name, ', ') from members where dev), '없음') as result;
+select '설치 완료' || case when exists(select 1 from pg_extension where extname='pg_cron') then ' · 매일 09:05 자동 실행 예약됨' else ' · 자동 실행 예약 안 됨' end as result;

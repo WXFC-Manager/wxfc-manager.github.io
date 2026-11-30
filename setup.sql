@@ -96,7 +96,7 @@ alter table members add column if not exists dues_exempt boolean default false;
 alter table members add column if not exists dues_note text default '';
 alter table members add column if not exists video_admin boolean default false;
 alter table members add column if not exists photo text;  -- 프로필 사진 주소 (없으면 축구회 로고)  -- 영상 관리 권한 (회장이 지정)
-alter table members add column if not exists dev boolean default false;  -- 개발자(최고 관리자): 회장이 바뀌어도 관리 권한 유지, Supabase에서만 지정
+alter table members add column if not exists dev boolean default false;  -- 최고 관리자(root, 유지보수용): 회원 명단·회비·알림에서 빠지고 관리 권한만 가짐. Supabase SQL에서 set_root('비밀번호')로만 만들기
 create table if not exists dues_pause(
  id bigint generated always as identity primary key, member_id bigint references members(id) on delete cascade,
  from_ym text, to_ym text, reason text default '', by_name text, created_at timestamptz default now());
@@ -145,7 +145,7 @@ alter table attends enable row level security;
 create or replace function _hist(m members, a text, c text) returns jsonb language sql stable as $$
  select jsonb_build_array(jsonb_build_object('who',m.name,'role',m.role,'act',a,'comment',coalesce(c,''),'at',now())) $$;
 create or replace function _ids(roles text[]) returns bigint[] language sql stable security definer set search_path=public as $$
- select coalesce(array_agg(id),'{}') from members where approved and (roles is null or role = any(roles)) $$;
+ select coalesce(array_agg(id),'{}') from members where approved and not coalesce(dev,false) and (roles is null or role = any(roles)) $$;
 create or replace function _notify(ids bigint[], t text, b text, l text) returns void language sql security definer set search_path=public as $$
  insert into notis(to_id,title,body,link) select distinct x,t,b,l from unnest(ids) x where x is not null $$;
 create or replace function _err(m text) returns jsonb language sql immutable as $$ select jsonb_build_object('err',m) $$;
@@ -159,6 +159,7 @@ insert into config values('club', '{"guest_fee":50,"auto_demote":false}') on con
 -- 회원의 그 달 회비 상태: 가입 전 달은 해당없음, 연납 > 그 달 기록(납부·면제) > 면제 대상 > 일시중단 > 미납
 create or replace function _due(mid bigint, p_ym text) returns text language sql stable security definer set search_path=public as $$
  select case
+ when coalesce((select dev from members where id=mid), false) then '해당없음'  -- 최고 관리자(root) 계정은 회비 대상 아님
  when (select to_char(created_at at time zone 'Asia/Shanghai','YYYY-MM') from members where id=mid) > p_ym then '해당없음'
  when exists(select 1 from dues d where d.member_id=mid and d.ym=left(p_ym,4) and d.status='연납') then '연납'
  when exists(select 1 from dues d where d.member_id=mid and d.ym=p_ym) then (select d.status from dues d where d.member_id=mid and d.ym=p_ym)
@@ -225,6 +226,19 @@ create or replace function _dues_risk() returns jsonb language sql stable securi
  select coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'months',to_jsonb(u)) order by cardinality(u) desc, name),'[]'::jsonb)
  from (select id, name, _unpaid(id) u from members where approved and role='회원') t where cardinality(u) >= 2 $$;
 revoke all on function _dues_risk() from public, anon, authenticated;
+
+-- 최고 관리자(root) 계정 만들기·비밀번호 바꾸기: Supabase SQL Editor에서만 실행 →  select set_root('원하는 비밀번호');
+-- (비밀번호를 공개 저장소에 적지 않기 위해 직접 입력)
+create or replace function set_root(p_pw text) returns text language plpgsql security definer set search_path=public, extensions as $$
+begin
+ if length(coalesce(p_pw,'')) < 4 then return '비밀번호는 4자 이상'; end if;
+ update members set dev=false where dev and name <> 'root';
+ insert into members(name, pw, role, approved, dev) values('root', crypt(p_pw, gen_salt('bf')), '회원', true, true)
+ on conflict (name) do update set pw=excluded.pw, approved=true, dev=true, role='회원', fail_count=0, lock_until=null;
+ delete from sessions where member_id=(select id from members where name='root');
+ return '최고 관리자 계정 준비 완료: 아이디 root';
+end $$;
+revoke all on function set_root(text) from public, anon, authenticated;
 
 -- 매일 09:05(중국 시간) 자동 실행 — 아무도 앱을 안 열어도 미납 알림·자동 강등이 정해진 시간에 처리됨 (Supabase pg_cron)
 do $cron$ begin

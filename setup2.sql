@@ -642,6 +642,12 @@ begin
  return jsonb_build_object('ok',true);
 
  -- ───── 프로필 사진 ─────
+ when 'setBirth' then
+ if nullif(p_d->>'birth','') is not null and ((p_d->>'birth') !~ '^\d{4}-\d{2}-\d{2}$' or (p_d->>'birth')::date < date '1930-01-01' or (p_d->>'birth')::date > current_date) then
+ return _err('생년월일을 다시 확인하세요'); end if;
+ update members set birth=nullif(p_d->>'birth','')::date where id=me.id;
+ return jsonb_build_object('ok',true);
+
  when 'setPhoto' then
  if not _photo_ok(nullif(p_d->>'url','')) then return _err('사진 주소가 올바르지 않습니다'); end if;
  update members set photo=nullif(p_d->>'url','') where id=me.id;
@@ -658,7 +664,7 @@ begin
  'notis', coalesce((select jsonb_agg(t) from (select id,title,body,link,read,created_at from notis
  where to_id=me.id order by created_at desc limit 50) t),'[]'::jsonb),
  'users', case when adm then coalesce((select jsonb_agg(t) from (
- select id,name,role,position,approved,coalesce(video_admin,false) video_admin,photo,coalesce(dev,false) dev from members order by approved, id) t),'[]'::jsonb) else '[]'::jsonb end,
+ select id,name,role,position,approved,coalesce(video_admin,false) video_admin,photo,coalesce(dev,false) dev,birth from members order by approved, id) t),'[]'::jsonb) else '[]'::jsonb end,
  'note', case when adm then (select v->>'text' from config where k='admin_note') end,
  'sync', case when me.role in ('회장','부회장') or adm then jsonb_build_object('key_at', (select v->>'at' from config where k='sync_key'),
  'status', (select v from config where k='video_sync_status'), 'count', (select count(*) from videos where sign is not null)) end,
@@ -753,7 +759,7 @@ end $$;
 
 -- 권한: 앱이 부를 수 있는 함수는 4개뿐
 revoke execute on all functions in schema public from public, anon, authenticated;
-grant execute on function ping(), register(text,text,text), login(text,text), api(text,text,jsonb), video_sync(text,jsonb,jsonb) to anon, authenticated;
+grant execute on function ping(), register(text,text,text,text), login(text,text), api(text,text,jsonb), video_sync(text,jsonb,jsonb) to anon, authenticated;
 
 -- 파일 저장소 (사진·회의자료·회칙, 파일당 20MB)
 insert into storage.buckets(id,name,public,file_size_limit)

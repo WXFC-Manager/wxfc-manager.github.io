@@ -1,106 +1,26 @@
--- 패치: 회비 미납 자동 관리 · 게스트 · 매일 09:05 자동 실행 · 최고 관리자(root)
+-- 패치: 회원가입·내정보 생년월일
 set search_path=public, extensions;
-alter table members add column if not exists dev boolean default false;
-update members set dev=false where dev and name <> 'root';  -- 최고 관리자는 root 계정 하나만
-create or replace function _ids(roles text[]) returns bigint[] language sql stable security definer set search_path=public as $$
- select coalesce(array_agg(id),'{}') from members where approved and not coalesce(dev,false) and (roles is null or role = any(roles)) $$;
-
--- 회비 미납 자동 관리 (회칙 제5조: 매월 첫째 주 납부 · 3회 이상 미납 시 권리 박탈)
-alter table dues_pause add column if not exists guest boolean default false;  -- 게스트 기간 (회비 안 쌓임)
-create table if not exists dues_alerts(member_id bigint references members(id) on delete cascade, ym text, kind text,
- at timestamptz default now(), primary key(member_id, ym, kind));
-alter table dues_alerts enable row level security;
-insert into config values('club', '{"guest_fee":50,"auto_demote":false}') on conflict do nothing;
--- 회원의 그 달 회비 상태: 가입 전 달은 해당없음, 연납 > 그 달 기록(납부·면제) > 면제 대상 > 일시중단 > 미납
-create or replace function _due(mid bigint, p_ym text) returns text language sql stable security definer set search_path=public as $$
- select case
- when coalesce((select dev from members where id=mid), false) then '해당없음'  -- 최고 관리자(root) 계정은 회비 대상 아님
- when (select to_char(created_at at time zone 'Asia/Shanghai','YYYY-MM') from members where id=mid) > p_ym then '해당없음'
- when exists(select 1 from dues d where d.member_id=mid and d.ym=left(p_ym,4) and d.status='연납') then '연납'
- when exists(select 1 from dues d where d.member_id=mid and d.ym=p_ym) then (select d.status from dues d where d.member_id=mid and d.ym=p_ym)
- when exists(select 1 from dues_pause z where z.member_id=mid and coalesce(z.guest,false) and p_ym between z.from_ym and z.to_ym) then '해당없음'
- when coalesce((select dues_exempt from members where id=mid), false) then '면제대상'
- when exists(select 1 from dues_pause z where z.member_id=mid and p_ym between z.from_ym and z.to_ym) then '일시중단'
- else '미납' end $$;
-
--- 미납 달 목록: 가입 다음 달부터, 매달 8일이 지나면(첫째 주 납부 원칙) 그 달도 계산
-create or replace function _unpaid(mid bigint) returns text[] language sql stable security definer set search_path=public as $$
- select coalesce(array_agg(ym order by ym), '{}') from (
- select to_char(g,'YYYY-MM') ym from members m, generate_series(
- date_trunc('month', m.created_at at time zone 'Asia/Shanghai') + interval '1 month',
- date_trunc('month', (now() at time zone 'Asia/Shanghai') - interval '7 days'), interval '1 month') g
- where m.id=mid) t where _due(mid, ym) = '미납' $$;
-revoke all on function _unpaid(bigint) from public, anon, authenticated;
-
-create or replace function _mlab(ym text) returns text language sql immutable as $$ select split_part(ym,'-',2)::int||'월' $$;
-
--- 하루 한 번(오전 9시 이후 첫 접속 때): 미납 알림(항상) · [자동 강등 켜짐일 때] 박탈 1주일 전 경고 · 3개월 미납 일반 회원 게스트 전환
-create or replace function _dues_daily() returns void language plpgsql security definer set search_path=public as $$
-declare t date := (now() at time zone 'Asia/Shanghai')::date; cm text := to_char(t,'YYYY-MM'); d int := extract(day from t)::int;
- m members; u text[]; risk text[] := '{}'; lst text; off bigint[]; auto boolean;
+alter table members add column if not exists birth date;
+drop function if exists register(text,text,text);
+create or replace function register(p_name text, p_pw text, p_photo text default null, p_birth text default null) returns jsonb
+language plpgsql security definer set search_path=public, extensions as $$
+declare n int; m members; b date;
 begin
- if extract(hour from now() at time zone 'Asia/Shanghai') < 9 then return; end if;
- insert into config values('club', '{"guest_fee":50,"auto_demote":false}') on conflict do nothing;
- update config set v = v || jsonb_build_object('daily_on', t::text)
- where k='club' and coalesce(v->>'daily_on','') <> t::text returning coalesce((v->>'auto_demote')::boolean,false) into auto;
- if not found then return; end if;
- off := _ids(array['회장','부회장','총무']);
- for m in select * from members where approved and role <> '게스트' order by id loop
- u := _unpaid(m.id);
- if cardinality(u) = 0 then continue; end if;
- lst := (select string_agg(_mlab(x), ', ') from unnest(u) x);
- if auto and m.role = '회원' and cardinality(u) >= 3 then
- update members set role='게스트' where id=m.id;
- insert into dues_pause(member_id, from_ym, to_ym, reason, by_name, guest)
- values(m.id, to_char(t + interval '1 month','YYYY-MM'), '9999-12', '게스트 (회비 미납 3개월)', '자동', true);
- insert into notices(title, body, by_name) values(m.name||' 회원 회원자격 박탈 안내',
- m.name||' 회원 미납 3개월 경과로 인한 회원자격 박탈'||E'\n(미납: '||lst||')'||E'\n\n회칙 제7조에 따라 회원 자격 복권은 집행부 회의를 통해 결정됩니다.', '자동');
- perform _notify(array[m.id], '회원 자격 박탈', '회비 미납 3개월('||lst||')로 게스트로 전환되었습니다. 복권은 집행부 회의로 결정됩니다', '#/me/dues');
- perform _notify(off, '회원 게스트 전환', m.name||' · 회비 미납 3개월('||lst||')', '#/dues');
- continue;
+ p_name := trim(coalesce(p_name,''));
+ if nullif(p_birth,'') is not null then
+ if p_birth !~ '^\d{4}-\d{2}-\d{2}$' then return _err('생년월일을 다시 확인하세요'); end if;
+ b := p_birth::date;
+ if b < date '1930-01-01' or b > current_date then return _err('생년월일을 다시 확인하세요'); end if;
  end if;
- perform _notify(array[m.id], '회비 미납 안내', '미납 '||cardinality(u)||'개월 ('||lst||')'||
- case when m.role='회원' then ' · 3개월 미납 시 회원 자격이 박탈됩니다' else '' end, '#/me/dues');
- if auto and m.role = '회원' and cardinality(u) = 2 and d <= 7 and _due(m.id, cm) = '미납' then
- insert into dues_alerts(member_id, ym, kind) values(m.id, cm, 'warn') on conflict do nothing;
- if found then
- perform _notify(array[m.id], '회원 자격 박탈 예정 (1주일 전)', _mlab(cm)||' 회비를 '||_mlab(cm)||' 7일까지 내지 않으면 '||_mlab(cm)||' 8일에 회원 자격이 박탈됩니다', '#/me/dues');
- risk := risk || m.name;
- end if;
- end if;
- end loop;
- if cardinality(risk) > 0 then
- perform _notify(off, '강등 위험 회원', array_to_string(risk, ', ')||' · '||_mlab(cm)||' 7일까지 미납 시 게스트 전환', '#/dues');
- end if;
-exception when others then null;  -- 자동 처리에 문제가 생겨도 사이트 사용은 막지 않음
+ if not _photo_ok(nullif(p_photo,'')) then p_photo := null; end if;
+ if p_name = '' or length(coalesce(p_pw,'')) < 4 then return _err('이름과 비밀번호(4자 이상)를 입력하세요'); end if;
+ if exists(select 1 from members where name = p_name) then return _err('이미 등록된 이름입니다'); end if;
+ select count(*) into n from members;
+ insert into members(name,pw,role,approved,photo,birth)
+ values(p_name, crypt(p_pw, gen_salt('bf')), case when n=0 then '회장' else '회원' end, n=0, nullif(p_photo,''), b) returning * into m;
+ if n > 0 then perform _notify(_ids(array['회장']), '가입 신청', m.name||'님이 가입을 신청했습니다', '#/me'); end if;
+ return jsonb_build_object('ok',true,'approved',m.approved);
 end $$;
-revoke all on function _dues_daily() from public, anon, authenticated;
-
--- 강등 위험·대상 목록 (일반 회원, 미납 2개월 이상)
-create or replace function _dues_risk() returns jsonb language sql stable security definer set search_path=public as $$
- select coalesce(jsonb_agg(jsonb_build_object('id',id,'name',name,'months',to_jsonb(u)) order by cardinality(u) desc, name),'[]'::jsonb)
- from (select id, name, _unpaid(id) u from members where approved and role='회원') t where cardinality(u) >= 2 $$;
-revoke all on function _dues_risk() from public, anon, authenticated;
-
--- 최고 관리자(root) 계정 만들기·비밀번호 바꾸기: Supabase SQL Editor에서만 실행 →  select set_root('원하는 비밀번호');
--- (비밀번호를 공개 저장소에 적지 않기 위해 직접 입력)
-create or replace function set_root(p_pw text) returns text language plpgsql security definer set search_path=public, extensions as $$
-begin
- if length(coalesce(p_pw,'')) < 4 then return '비밀번호는 4자 이상'; end if;
- update members set dev=false where dev and name <> 'root';
- insert into members(name, pw, role, approved, dev) values('root', crypt(p_pw, gen_salt('bf')), '회원', true, true)
- on conflict (name) do update set pw=excluded.pw, approved=true, dev=true, role='회원', fail_count=0, lock_until=null;
- delete from sessions where member_id=(select id from members where name='root');
- return '최고 관리자 계정 준비 완료: 아이디 root';
-end $$;
-revoke all on function set_root(text) from public, anon, authenticated;
-
--- 매일 09:05(중국 시간) 자동 실행 — 아무도 앱을 안 열어도 미납 알림·자동 강등이 정해진 시간에 처리됨 (Supabase pg_cron)
-do $cron$ begin
- create extension if not exists pg_cron with schema pg_catalog;
- perform cron.schedule('wxfc-dues-daily', '5 1 * * *', 'select public._dues_daily()');
-exception when others then raise notice '자동 실행 예약 실패 (앱 접속 때 처리로 대신함): %', sqlerrm;
-end $cron$;
 
 create or replace function api(p_token text, p_action text, p_d jsonb default '{}') returns jsonb
 language plpgsql security definer set search_path=public, extensions as $$
@@ -742,6 +662,12 @@ begin
  return jsonb_build_object('ok',true);
 
  -- ───── 프로필 사진 ─────
+ when 'setBirth' then
+ if nullif(p_d->>'birth','') is not null and ((p_d->>'birth') !~ '^\d{4}-\d{2}-\d{2}$' or (p_d->>'birth')::date < date '1930-01-01' or (p_d->>'birth')::date > current_date) then
+ return _err('생년월일을 다시 확인하세요'); end if;
+ update members set birth=nullif(p_d->>'birth','')::date where id=me.id;
+ return jsonb_build_object('ok',true);
+
  when 'setPhoto' then
  if not _photo_ok(nullif(p_d->>'url','')) then return _err('사진 주소가 올바르지 않습니다'); end if;
  update members set photo=nullif(p_d->>'url','') where id=me.id;
@@ -758,7 +684,7 @@ begin
  'notis', coalesce((select jsonb_agg(t) from (select id,title,body,link,read,created_at from notis
  where to_id=me.id order by created_at desc limit 50) t),'[]'::jsonb),
  'users', case when adm then coalesce((select jsonb_agg(t) from (
- select id,name,role,position,approved,coalesce(video_admin,false) video_admin,photo,coalesce(dev,false) dev from members order by approved, id) t),'[]'::jsonb) else '[]'::jsonb end,
+ select id,name,role,position,approved,coalesce(video_admin,false) video_admin,photo,coalesce(dev,false) dev,birth from members order by approved, id) t),'[]'::jsonb) else '[]'::jsonb end,
  'note', case when adm then (select v->>'text' from config where k='admin_note') end,
  'sync', case when me.role in ('회장','부회장') or adm then jsonb_build_object('key_at', (select v->>'at' from config where k='sync_key'),
  'status', (select v from config where k='video_sync_status'), 'count', (select count(*) from videos where sign is not null)) end,
@@ -850,5 +776,5 @@ begin
  else return _err('알 수 없는 요청');
  end case;
 end $$;
-grant execute on function api(text,text,jsonb) to anon, authenticated;
-select '설치 완료' || case when exists(select 1 from pg_extension where extname='pg_cron') then ' · 매일 09:05 자동 실행 예약됨' else ' · 자동 실행 예약 안 됨' end as result;
+grant execute on function register(text,text,text,text), api(text,text,jsonb) to anon, authenticated;
+select '설치 완료' as result;

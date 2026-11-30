@@ -96,6 +96,7 @@ alter table members add column if not exists dues_exempt boolean default false;
 alter table members add column if not exists dues_note text default '';
 alter table members add column if not exists video_admin boolean default false;
 alter table members add column if not exists photo text;  -- 프로필 사진 주소 (없으면 축구회 로고)  -- 영상 관리 권한 (회장이 지정)
+alter table members add column if not exists birth date;  -- 생년월일 (선택 입력, 본인·회장·root만 봄)
 alter table members add column if not exists dev boolean default false;  -- 최고 관리자(root, 유지보수용): 회원 명단·회비·알림에서 빠지고 관리 권한만 가짐. Supabase SQL에서 set_root('비밀번호')로만 만들기
 create table if not exists dues_pause(
  id bigint generated always as identity primary key, member_id bigint references members(id) on delete cascade,
@@ -303,17 +304,23 @@ end $$;
 create or replace function ping() returns text language sql as $$ select 'ok' $$;
 
 drop function if exists register(text,text);
-create or replace function register(p_name text, p_pw text, p_photo text default null) returns jsonb
+drop function if exists register(text,text,text);
+create or replace function register(p_name text, p_pw text, p_photo text default null, p_birth text default null) returns jsonb
 language plpgsql security definer set search_path=public, extensions as $$
-declare n int; m members;
+declare n int; m members; b date;
 begin
  p_name := trim(coalesce(p_name,''));
+ if nullif(p_birth,'') is not null then
+ if p_birth !~ '^\d{4}-\d{2}-\d{2}$' then return _err('생년월일을 다시 확인하세요'); end if;
+ b := p_birth::date;
+ if b < date '1930-01-01' or b > current_date then return _err('생년월일을 다시 확인하세요'); end if;
+ end if;
  if not _photo_ok(nullif(p_photo,'')) then p_photo := null; end if;
  if p_name = '' or length(coalesce(p_pw,'')) < 4 then return _err('이름과 비밀번호(4자 이상)를 입력하세요'); end if;
  if exists(select 1 from members where name = p_name) then return _err('이미 등록된 이름입니다'); end if;
  select count(*) into n from members;
- insert into members(name,pw,role,approved,photo)
- values(p_name, crypt(p_pw, gen_salt('bf')), case when n=0 then '회장' else '회원' end, n=0, nullif(p_photo,'')) returning * into m;
+ insert into members(name,pw,role,approved,photo,birth)
+ values(p_name, crypt(p_pw, gen_salt('bf')), case when n=0 then '회장' else '회원' end, n=0, nullif(p_photo,''), b) returning * into m;
  if n > 0 then perform _notify(_ids(array['회장']), '가입 신청', m.name||'님이 가입을 신청했습니다', '#/me'); end if;
  return jsonb_build_object('ok',true,'approved',m.approved);
 end $$;

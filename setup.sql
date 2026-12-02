@@ -125,6 +125,8 @@ create table if not exists attends(
 -- 출책: 회원이 데려오는 게스트(이 경기에만), 경기 취소·일정 변경 안내, 출책 알림 설정과 보낸 기록
 alter table attends add column if not exists guests jsonb default '[]';
 alter table matches add column if not exists canceled boolean default false;
+alter table matches add column if not exists lat double precision;  -- 구장 위치 (휴대폰 GPS, WGS-84)
+alter table matches add column if not exists lng double precision;
 alter table matches add column if not exists change_note text;
 alter table matches add column if not exists changed_at timestamptz;
 alter table matches add column if not exists rsvp_notify jsonb default '{"reg":true,"pre":true,"sum":true,"am":true}';

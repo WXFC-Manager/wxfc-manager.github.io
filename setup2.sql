@@ -193,7 +193,7 @@ begin
  (select status from attends a where a.match_id=x.id and a.member_id=me.id) mine
  from matches x order by (x.starts_at < now() - interval '3 hours'), 
  case when x.starts_at >= now() - interval '3 hours' then x.starts_at end asc, x.starts_at desc limit 200) t),'[]'::jsonb),
- 'venues', coalesce((select jsonb_agg(t) from (select distinct on (venue) venue, address, map_url from matches
+ 'venues', coalesce((select jsonb_agg(t) from (select distinct on (venue) venue, address, map_url, lat, lng from matches
  where venue <> '' order by venue, id desc) t),'[]'::jsonb));
 
  when 'match' then
@@ -211,13 +211,14 @@ begin
  if not staff then return _err('운영진만 경기를 등록할 수 있습니다'); end if;
  if coalesce(trim(p_d->>'title'),'')='' or coalesce(p_d->>'starts_at','')='' then return _err('경기 이름과 날짜·시간을 입력하세요'); end if;
  xid := nullif(p_d->>'id','')::bigint;
+ if nullif(p_d->>'lat','') is not null and ((p_d->>'lat')::float8 not between -90 and 90 or (p_d->>'lng')::float8 not between -180 and 180) then return _err('위치가 올바르지 않습니다'); end if;
  if p_d ? 'rsvp_notify' and jsonb_typeof(p_d->'rsvp_notify') is distinct from 'object' then return _err('알림 설정 형식 오류'); end if;
  if xid is null then
- insert into matches(title,opponent,starts_at,venue,address,map_url,format,need,memo,deadline,by_id,by_name,rsvp_notify)
+ insert into matches(title,opponent,starts_at,venue,address,map_url,format,need,memo,deadline,by_id,by_name,rsvp_notify,lat,lng)
  values(trim(p_d->>'title'), coalesce(p_d->>'opponent',''), (p_d->>'starts_at')::timestamptz, coalesce(p_d->>'venue',''),
  coalesce(p_d->>'address',''), coalesce(p_d->>'map_url',''), coalesce(p_d->>'format','11인제'), coalesce(nullif(p_d->>'need','')::int,11),
  coalesce(p_d->>'memo',''), nullif(p_d->>'deadline','')::timestamptz, me.id, me.name,
- coalesce(p_d->'rsvp_notify', '{"reg":true,"pre":true,"sum":true,"am":true}')) returning id into xid;
+ coalesce(p_d->'rsvp_notify', '{"reg":true,"pre":true,"sum":true,"am":true}'), nullif(p_d->>'lat','')::float8, nullif(p_d->>'lng','')::float8) returning id into xid;
  if coalesce((p_d->'rsvp_notify'->>'reg')::boolean, true) then
  perform _notify(_ids(null), '출책해 주세요', (select title||coalesce(nullif(' vs '||opponent,' vs '),'')||' · '||to_char(starts_at at time zone 'Asia/Shanghai','MM/DD HH24:MI')
  ||' · 마감 '||to_char(coalesce(deadline,starts_at) at time zone 'Asia/Shanghai','MM/DD HH24:MI') from matches where id=xid), '#/match/'||xid);
@@ -229,6 +230,7 @@ begin
  venue=coalesce(p_d->>'venue',''), address=coalesce(p_d->>'address',''), map_url=coalesce(p_d->>'map_url',''),
  format=coalesce(p_d->>'format','11인제'), need=coalesce(nullif(p_d->>'need','')::int,11), memo=coalesce(p_d->>'memo',''),
  deadline=nullif(p_d->>'deadline','')::timestamptz, rsvp_notify=coalesce(p_d->'rsvp_notify', rsvp_notify),
+ lat=nullif(p_d->>'lat','')::float8, lng=nullif(p_d->>'lng','')::float8,
  rsvp_sent = case when nullif(p_d->>'deadline','')::timestamptz is distinct from x2.deadline or (p_d->>'starts_at')::timestamptz <> x2.starts_at then '{}'::jsonb else rsvp_sent end
  where id=xid;
  -- 일정·장소·형식이 바뀌면 안내문을 남기고 전체에 알림. '출책 다시 받기'면 기존 출책을 지움

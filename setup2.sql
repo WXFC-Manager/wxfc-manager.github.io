@@ -4,7 +4,7 @@ set search_path=public, extensions;
 
 create or replace function api(p_token text, p_action text, p_d jsonb default '{}') returns jsonb
 language plpgsql security definer set search_path=public, extensions as $$
-declare me members; adm boolean; p pays; mt meets; ok boolean; n int; xid bigint; ns text; staff boolean; vadm boolean; pid bigint; amt numeric;
+declare me members; adm boolean; p pays; mt meets; ok boolean; n int; xid bigint; ns text; staff boolean; vadm boolean; pid bigint; amt numeric; ids bigint[];
 begin
  select m.* into me from sessions s join members m on m.id = s.member_id
  where s.token::text = p_token and m.approved and s.created_at > now() - interval '180 days';  -- 로그인 유효기간 180일
@@ -475,9 +475,10 @@ begin
  if xid is null then
  insert into notices(title, body, pinned, until, by_name, kind, memo_label, signup_until)
  values(left(trim(p_d->>'title'),100), left(coalesce(p_d->>'body',''),5000), coalesce((p_d->>'pinned')::boolean,false), nullif(p_d->>'until','')::date, me.name,
- case when coalesce((p_d->>'signup')::boolean,false) then 'signup' else 'notice' end,
+ case when coalesce((p_d->>'signup')::boolean,false) or p_d->>'survey' = 'size' then 'signup' else 'notice' end,
  nullif(left(trim(coalesce(p_d->>'memo_label','')),30),''), nullif(p_d->>'signup_until','')::timestamptz)
  returning id into xid;
+ update notices set survey = case when p_d->>'survey' = 'size' then 'size' end where id = xid;
  else
  update notices set title=left(trim(p_d->>'title'),100), body=left(coalesce(p_d->>'body',''),5000), pinned=coalesce((p_d->>'pinned')::boolean,false),
  until=nullif(p_d->>'until','')::date, updated_at=now(),
@@ -502,6 +503,17 @@ begin
  when 'signup' then
  if not exists(select 1 from notices nt where nt.id=(p_d->>'id')::bigint and nt.kind='signup' and not coalesce(nt.closed,false)
  and (nt.signup_until is null or nt.signup_until > now())) then return _err('신청이 마감되었습니다'); end if;
+ if (select survey from notices where id=(p_d->>'id')::bigint) = 'size' then
+ if not _size_ok(coalesce(p_d->>'size','')) or not _size_ok(coalesce(p_d->>'size_bot','')) then return _err('상의·하의 사이즈를 고르세요'); end if;
+ if nullif(p_d->>'back_no','') is not null and p_d->>'back_no' !~ '^\d{1,3}$' then return _err('등번호는 숫자 3자리까지'); end if;
+ insert into signups(notice_id, member_id, name, memo, size, size_bot, back_no)
+ values((p_d->>'id')::bigint, me.id, me.name, '', p_d->>'size', p_d->>'size_bot', nullif(p_d->>'back_no',''))
+ on conflict (notice_id, member_id) where member_id is not null do update set size=excluded.size, size_bot=excluded.size_bot, back_no=excluded.back_no;
+ if coalesce((p_d->>'update_profile')::boolean,false) then
+ update members set size=p_d->>'size', size_bot=p_d->>'size_bot', back_no=nullif(p_d->>'back_no','') where id=me.id;
+ end if;
+ return jsonb_build_object('ok',true);
+ end if;
  insert into signups(notice_id, member_id, name, memo) values((p_d->>'id')::bigint, me.id, me.name, left(coalesce(p_d->>'memo',''),50))
  on conflict (notice_id, member_id) where member_id is not null do update set memo=excluded.memo;
  return jsonb_build_object('ok',true);
@@ -515,8 +527,25 @@ begin
  when 'signupList' then
  if not staff then return _err('운영진만 볼 수 있습니다'); end if;
  return jsonb_build_object('n', (select _nrow(nt, me.id, staff) from notices nt where nt.id=(p_d->>'id')::bigint),
- 'list', coalesce((select jsonb_agg(jsonb_build_object('id',s.id,'name',s.name,'memo',s.memo,'photo',m.photo,'proxy',s.member_id is null,'at',s.created_at) order by s.created_at, s.id)
- from signups s left join members m on m.id=s.member_id where s.notice_id=(p_d->>'id')::bigint),'[]'::jsonb));
+ 'list', coalesce((select jsonb_agg(jsonb_build_object('id',s.id,'name',s.name,'memo',s.memo,'photo',m.photo,'proxy',s.member_id is null,'at',s.created_at,
+ 'size',s.size,'size_bot',s.size_bot,'back_no',s.back_no,'base',m.size,'base_bot',m.size_bot) order by s.created_at, s.id)
+ from signups s left join members m on m.id=s.member_id where s.notice_id=(p_d->>'id')::bigint),'[]'::jsonb),
+ 'missing', coalesce((select jsonb_agg(m.name order by m.name) from members m where m.approved and m.left_at is null and not coalesce(m.dev,false)
+ and not exists(select 1 from signups s where s.notice_id=(p_d->>'id')::bigint and s.member_id=m.id)),'[]'::jsonb));
+
+ when 'signupRemind' then
+ if not staff then return _err('운영진만 알림을 보낼 수 있습니다'); end if;
+ select array_agg(m.id) into ids from members m where m.approved and m.left_at is null and not coalesce(m.dev,false)
+ and not exists(select 1 from signups s where s.notice_id=(p_d->>'id')::bigint and s.member_id=m.id);
+ perform _notify(coalesce(ids,'{}'), '아직 응답하지 않았어요', (select title from notices where id=(p_d->>'id')::bigint), '#/notice/'||(p_d->>'id'));
+ return jsonb_build_object('ok',true,'n',coalesce(cardinality(ids),0));
+
+ when 'setProfile' then
+ if nullif(p_d->>'back_no','') is not null and p_d->>'back_no' !~ '^\d{1,3}$' then return _err('등번호는 숫자 3자리까지'); end if;
+ if nullif(p_d->>'size','') is not null and not _size_ok(p_d->>'size') or nullif(p_d->>'size_bot','') is not null and not _size_ok(p_d->>'size_bot') then return _err('사이즈를 다시 고르세요'); end if;
+ update members set back_no=nullif(p_d->>'back_no',''), size=nullif(p_d->>'size',''), size_bot=nullif(p_d->>'size_bot','') where id=me.id;
+ return jsonb_build_object('ok',true,'taken_by',(select string_agg(name, ', ') from members where back_no=nullif(p_d->>'back_no','') and id<>me.id
+ and approved and left_at is null and not coalesce(dev,false)));
 
  when 'signupAdd' then
  if not staff then return _err('운영진만 대리 등록할 수 있습니다'); end if;
@@ -666,7 +695,7 @@ begin
  'notis', coalesce((select jsonb_agg(t) from (select id,title,body,link,read,created_at from notis
  where to_id=me.id order by created_at desc limit 50) t),'[]'::jsonb),
  'users', case when adm then coalesce((select jsonb_agg(t) from (
- select id,name,role,position,approved,coalesce(video_admin,false) video_admin,photo,coalesce(dev,false) dev,birth,left_at,back_no,size,coalesce(pw_reset,false) pw_reset from members order by approved, id) t),'[]'::jsonb) else '[]'::jsonb end,
+ select id,name,role,position,approved,coalesce(video_admin,false) video_admin,photo,coalesce(dev,false) dev,birth,left_at,back_no,size,size_bot,coalesce(pw_reset,false) pw_reset from members order by approved, id) t),'[]'::jsonb) else '[]'::jsonb end,
  'note', case when adm then (select v->>'text' from config where k='admin_note') end,
  'sync', case when me.role in ('회장','부회장') or adm then jsonb_build_object('key_at', (select v->>'at' from config where k='sync_key'),
  'status', (select v from config where k='video_sync_status'), 'count', (select count(*) from videos where sign is not null)) end,
@@ -768,7 +797,7 @@ end $$;
 
 -- 권한: 앱이 부를 수 있는 함수는 4개뿐
 revoke execute on all functions in schema public from public, anon, authenticated;
-grant execute on function ping(), register(text,text,text,text), login(text,text), api(text,text,jsonb), video_sync(text,jsonb,jsonb) to anon, authenticated;
+grant execute on function ping(), register(text,text,text,text,text,text,text), login(text,text), api(text,text,jsonb), video_sync(text,jsonb,jsonb) to anon, authenticated;
 
 -- 파일 저장소 (사진·회의자료·회칙, 파일당 20MB)
 insert into storage.buckets(id,name,public,file_size_limit)

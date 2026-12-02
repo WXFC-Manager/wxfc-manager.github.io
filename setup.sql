@@ -49,6 +49,11 @@ create table if not exists signups(
  member_id bigint references members(id) on delete set null,
  name text not null, memo text default '', by_name text, created_at timestamptz default now());
 create unique index if not exists signups_one on signups(notice_id, member_id) where member_id is not null;
+-- 사이즈 조사: 공지(kind=signup, survey=size)에 응답하면 상의·하의·등번호가 함께 저장됨
+alter table notices add column if not exists survey text;
+alter table signups add column if not exists size text;
+alter table signups add column if not exists size_bot text;
+alter table signups add column if not exists back_no text;
 alter table signups enable row level security;
 -- 임원 선거: 추천(rec) → 후보 확정 → 익명 투표(vote) → 결과 (동점이면 재투표, round 증가)
 create table if not exists elections(
@@ -99,7 +104,8 @@ alter table members add column if not exists photo text;  -- 프로필 사진 �
 alter table members add column if not exists birth date;  -- 생년월일 (선택 입력, 본인·회장·root만 봄)
 alter table members add column if not exists left_at date;   -- 탈퇴일: 기록은 남기고 명단·알림·로그인에서 제외
 alter table members add column if not exists back_no text;   -- 등번호
-alter table members add column if not exists size text;      -- 유니폼 사이즈
+alter table members add column if not exists size text;      -- 유니폼 상의 사이즈
+alter table members add column if not exists size_bot text;  -- 유니폼 하의 사이즈
 alter table members add column if not exists pw_reset boolean default false;  -- 초기 비밀번호: 첫 로그인 때 변경 안내
 alter table members add column if not exists dev boolean default false;  -- 최고 관리자(root, 유지보수용): 회원 명단·회비·알림에서 빠지고 관리 권한만 가짐. Supabase SQL에서 set_root('비밀번호')로만 만들기
 create table if not exists dues_pause(
@@ -309,8 +315,18 @@ end $$;
 create or replace function ping() returns text language sql as $$ select 'ok' $$;
 
 drop function if exists register(text,text);
+-- 유니폼 사이즈 목록
+create or replace function _size_ok(z text) returns boolean language sql immutable as $$ select z in ('S','M','L','XL','2XL','3XL','4XL') $$;
+-- 가입 화면: 등번호가 이미 쓰이는지만 알려 줌 (이름은 알려 주지 않음)
+create or replace function back_taken(p_no text) returns boolean language sql stable security definer set search_path=public as $$
+ select exists(select 1 from members where back_no = nullif(trim(p_no),'') and approved and left_at is null and not coalesce(dev,false)) $$;
+revoke all on function back_taken(text) from public;
+grant execute on function back_taken(text) to anon, authenticated;
+
 drop function if exists register(text,text,text);
-create or replace function register(p_name text, p_pw text, p_photo text default null, p_birth text default null) returns jsonb
+drop function if exists register(text,text,text,text);
+create or replace function register(p_name text, p_pw text, p_photo text default null, p_birth text default null,
+ p_back text default null, p_size text default null, p_size_bot text default null) returns jsonb
 language plpgsql security definer set search_path=public, extensions as $$
 declare n int; m members; b date;
 begin
@@ -324,8 +340,11 @@ begin
  if p_name = '' or length(coalesce(p_pw,'')) < 4 then return _err('이름과 비밀번호(4자 이상)를 입력하세요'); end if;
  if exists(select 1 from members where name = p_name) then return _err('이미 등록된 이름입니다'); end if;
  select count(*) into n from members;
- insert into members(name,pw,role,approved,photo,birth)
- values(p_name, crypt(p_pw, gen_salt('bf')), case when n=0 then '회장' else '회원' end, n=0, nullif(p_photo,''), b) returning * into m;
+ if nullif(p_back,'') is not null and p_back !~ '^\d{1,3}$' then return _err('등번호는 숫자 3자리까지'); end if;
+ if nullif(p_size,'') is not null and not _size_ok(p_size) or nullif(p_size_bot,'') is not null and not _size_ok(p_size_bot) then return _err('사이즈를 다시 고르세요'); end if;
+ insert into members(name,pw,role,approved,photo,birth,back_no,size,size_bot)
+ values(p_name, crypt(p_pw, gen_salt('bf')), case when n=0 then '회장' else '회원' end, n=0, nullif(p_photo,''), b,
+ nullif(p_back,''), nullif(p_size,''), coalesce(nullif(p_size_bot,''), nullif(p_size,''))) returning * into m;
  if n > 0 then perform _notify(_ids(array['회장']), '가입 신청', m.name||'님이 가입을 신청했습니다', '#/me'); end if;
  return jsonb_build_object('ok',true,'approved',m.approved);
 end $$;

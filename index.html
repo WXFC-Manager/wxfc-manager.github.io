@@ -238,7 +238,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WXFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612021400';
+const APPVER = '202612021405';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -379,7 +379,7 @@ let TOKEN = TK.get(), ME = null, PAYF = '', loading = false, pending = false;
 function ask(title, o = {}){
   return new Promise(res => {
     const m = document.createElement('div'); m.className = 'modal';
-    const fields = (o.inputs || []).map((f, i) => f.opts ? `<select data-i="${i}">${f.opts.map(x => `<option>${esc(x)}</option>`).join('')}</select>` : `<input data-i="${i}" ${f.pw ? 'type="password" autocomplete="off"' : f.type ? `type="${f.type}" ${f.max ? `max="${f.max}"` : ''} ${f.type == 'text' ? 'inputmode="numeric"' : ''}` : ''} placeholder="${esc(f.ph || '')}" value="${esc(f.value || '')}">`).join('');
+    const fields = (o.inputs || []).map((f, i) => (f.label ? `<label style="margin-top:4px">${esc(f.label)}</label>` : '') + (f.opts ? `<select data-i="${i}">${f.opts.map(x => `<option ${x === f.value ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>` : `<input data-i="${i}" ${f.pw ? 'type="password" autocomplete="off"' : f.type ? `type="${f.type}" ${f.max ? `max="${f.max}"` : ''} ${f.type == 'text' ? 'inputmode="numeric"' : ''}` : ''} placeholder="${esc(f.ph || '')}" value="${esc(f.value || '')}">`)).join('');
     m.innerHTML = `<div class="sheet"><div style="font-weight:800;font-size:17px;white-space:pre-line;line-height:1.5">${esc(title)}</div>
       ${o.msg ? `<div class="hint" style="margin-top:6px;white-space:pre-line">${esc(o.msg)}</div>` : ''}<div style="margin-top:12px">${fields}</div>
       <div style="display:flex;gap:8px">${o.one ? '' : `<button class="btn b-ghost" data-c style="flex:1;margin-top:0">${esc(o.cancel || '취소')}</button>`}
@@ -1747,17 +1747,26 @@ async function more(id, n, pos){
 // ───── 라우터 ─────
 function setBadge(n){ const b = $('#badge'); b.style.display = n ? '' : 'none'; b.textContent = n > 99 ? '99+' : n }
 async function loadMe(){ const r = await api('me'); ME = r.me; setBadge(r.unread); if(ME.pw_reset && !FIRSTSHOWN){ FIRSTSHOWN = true; setTimeout(firstLogin, 400) } }
-// 초기 비밀번호(1234)로 들어온 회원: 비밀번호 변경 + 생년월일 안내
-let FIRSTSHOWN = false;
+// 초기 비밀번호(1234)로 들어온 회원: 비밀번호 변경 + 생년월일 + 등번호·유니폼 사이즈 확인
+let FIRSTSHOWN = false, FIRSTV = null;
 async function firstLogin(){
-  const v = await ask(`${ME.name}님, 환영해요!\n비밀번호를 바꿔 주세요`, { msg:'지금은 초기 비밀번호(1234)라서 다른 사람이 들어올 수 있어요. 새 비밀번호로 바꿔 주세요.\n생년월일도 넣어 주세요 (선택 · 회원들에게는 나이만 보여요).',
-    inputs:[{ ph:'새 비밀번호 (4자 이상)', pw:1 }, { ph:'새 비밀번호 확인', pw:1 }, { ph:'생년월일 예) 19900517 (선택)', type:'text', value: ME.birth || '' }], ok:'저장', cancel:'나중에' });
+  const SZ = ['선택', ...SIZES], pv = FIRSTV || ['', '', ME.birth ? String(ME.birth).replace(/-/g, '') : '', ME.back_no || '', ME.size || '선택', ME.size_bot || ME.size || '선택'];
+  const v = await ask(`${ME.name}님, 환영해요!\n처음 한 번만 정보를 확인해 주세요`, { msg:'지금은 초기 비밀번호(1234)라서 다른 사람이 들어올 수 있어요. 새 비밀번호로 바꿔 주세요.\n등번호·사이즈는 기존 명단에서 가져왔어요. 다르면 고쳐 주세요.',
+    inputs:[{ label:'새 비밀번호 (4자 이상)', ph:'새 비밀번호', pw:1 }, { ph:'새 비밀번호 확인', pw:1 },
+      { label:'생년월일', ph:'예) 19900517', type:'text', value: pv[2] }, { label:'등번호 (선택)', ph:'예) 10', type:'text', value: pv[3] },
+      { label:'상의 사이즈', opts: SZ, value: pv[4] }, { label:'하의 사이즈', opts: SZ, value: pv[5] }], ok:'저장', cancel:'나중에' });
   if(!v) return toast('다음 로그인 때 다시 안내할게요');
-  if(v[0] !== v[1]) { toast('새 비밀번호가 서로 다릅니다'); return setTimeout(firstLogin, 900) }
-  const b = normBirth(v[2]); if(b === null) { toast('생년월일을 8자리로 넣어 주세요 (예: 19900517)'); return setTimeout(firstLogin, 900) }
+  FIRSTV = ['', '', v[2], v[3], v[4], v[5]]; const again = m => { toast(m); setTimeout(firstLogin, 900) };
+  if(v[0].length < 4) return again('새 비밀번호를 4자 이상 넣어 주세요');
+  if(v[0] !== v[1]) return again('새 비밀번호가 서로 다릅니다');
+  const b = normBirth(v[2]); if(!b) return again('생년월일을 8자리로 넣어 주세요 (예: 19900517)');
+  const no = v[3].trim(); if(no && !/^\d{1,3}$/.test(no)) return again('등번호는 숫자 3자리까지');
+  if(v[4] == '선택' || v[5] == '선택') return again('상의·하의 사이즈를 고르세요');
   try { await api('setPwFirst', { new: v[0] }) } catch(e){ return setTimeout(firstLogin, 900) }
-  if(b) { await api('setBirth', { birth: b }); ME.birth = b }
-  ME.pw_reset = false; toast('저장했어요. 다음부터 새 비밀번호로 로그인하세요');
+  ME.pw_reset = false; FIRSTV = null;
+  try { await api('setBirth', { birth: b }); ME.birth = b;
+    const r = await api('setProfile', { back_no: no, size: v[4], size_bot: v[5] }); Object.assign(ME, { back_no: no || null, size: v[4], size_bot: v[5] });
+    toast(r.taken_by ? `저장했어요 · 등번호 ${no}번은 ${r.taken_by}님도 쓰고 있어요` : '저장했어요. 다음부터 새 비밀번호로 로그인하세요') } catch(_){}
 }
 const ROUTES = [
   [/^#?\/?$/, home, 'home'], [/^#\/pays$/, pays, 'pay'], [/^#\/report$/, reportPage, 'pay'], [/^#\/dues$/, duesPage, 'pay'], [/^#\/pay\/new\/(in|out)$/, payNew, 'pay'], [/^#\/pay\/(\d+)$/, payDetail, 'pay'],

@@ -885,10 +885,25 @@ begin
  end if;
  return jsonb_build_object('ok',true);
 
+ when 'leaveUser', 'restoreUser' then
+ -- 회원 삭제 = 탈퇴자 명단으로 이동(휴지통). 복귀하면 원래대로
+ if not adm then return _err('회장만 할 수 있습니다'); end if;
+ xid := (p_d->>'id')::bigint;
+ if coalesce((select dev from members where id=xid),false) then return _err('개발자(최고 관리자) 계정은 바꿀 수 없습니다'); end if;
+ if xid = me.id then return _err('본인은 탈퇴 처리할 수 없습니다'); end if;
+ if p_action = 'leaveUser' then
+ if (select role from members where id=xid) = '회장' then return _err('회장은 탈퇴 처리할 수 없습니다 (먼저 회장 인계)'); end if;
+ update members set left_at=current_date, role=case when role in ('부회장','총무','감독','코치') then '회원' else role end, video_admin=false where id=xid;
+ delete from sessions where member_id=xid;
+ else update members set left_at=null where id=xid; end if;
+ return jsonb_build_object('ok',true);
+
  when 'delUser' then
+ -- 완전 삭제: 탈퇴자 명단에 있는 사람(또는 가입 신청 거절)만
  if not adm then return _err('회장만 삭제할 수 있습니다'); end if;
  if coalesce((select dev from members where id=(p_d->>'id')::bigint),false) then return _err('개발자(최고 관리자) 계정은 삭제할 수 없습니다'); end if;
  if (p_d->>'id')::bigint = me.id then return _err('본인은 삭제할 수 없습니다'); end if;
+ if exists(select 1 from members where id=(p_d->>'id')::bigint and approved and left_at is null) then return _err('먼저 탈퇴 처리한 뒤 탈퇴자 명단에서 완전 삭제하세요'); end if;
  delete from members where id=(p_d->>'id')::bigint;
  return jsonb_build_object('ok',true);
 

@@ -1,4 +1,4 @@
--- 패치: 상대팀 저장·공략 메모·회원 의견(GOOD/BAD) · 구장 기억 · 연간 출석 순위 · (이전 패치 포함) 출책(미리 참석 신청) · 회원별 게스트 · 출책 마감 · 출책 알림(10분마다) · 일정/장소 변경 · 경기 취소 · 구장 위치 자동 지정
+-- 패치: 탈퇴자 명단(휴지통) · 상대팀 저장·공략 메모·회원 의견(GOOD/BAD) · 구장 기억 · 연간 출석 순위 · (이전 패치 포함) 출책(미리 참석 신청) · 회원별 게스트 · 출책 마감 · 출책 알림(10분마다) · 일정/장소 변경 · 경기 취소 · 구장 위치 자동 지정
 set search_path=public, extensions;
 -- 출책: 회원이 데려오는 게스트(이 경기에만), 경기 취소·일정 변경 안내, 출책 알림 설정과 보낸 기록
 alter table attends add column if not exists guests jsonb default '[]';
@@ -9,48 +9,6 @@ alter table matches add column if not exists change_note text;
 alter table matches add column if not exists changed_at timestamptz;
 alter table matches add column if not exists rsvp_notify jsonb default '{"reg":true,"pre":true,"sum":true,"am":true}';
 alter table matches add column if not exists rsvp_sent jsonb default '{}';
-
--- 출책 알림 (10분마다): 마감 하루 전·3시간 전 미응답자 · 마감 후 운영진 요약 · 경기 당일 아침 참석자 안내
-create or replace function _rsvp_tick() returns void language plpgsql security definer set search_path=public as $$
-declare x matches; dl timestamptz; nf jsonb; sent jsonb; ids bigint[]; y int; g int; nn int; mm int; tl text;
-begin
- for x in select * from matches where not coalesce(canceled,false) and starts_at > now() - interval '1 hour' and starts_at < now() + interval '15 days' loop
- dl := coalesce(x.deadline, x.starts_at); nf := coalesce(x.rsvp_notify, '{}'); sent := coalesce(x.rsvp_sent, '{}');
- tl := x.title || coalesce(nullif(' vs ' || x.opponent, ' vs '), '') || ' · ' || to_char(x.starts_at at time zone 'Asia/Shanghai', 'MM/DD HH24:MI');
- select coalesce(array_agg(m.id),'{}') into ids from members m where m.approved and m.left_at is null and not coalesce(m.dev,false)
- and not exists(select 1 from attends a where a.match_id=x.id and a.member_id=m.id);
- if coalesce((nf->>'pre')::boolean,true) and now() < dl then
- if not sent ? 'd1' and now() >= dl - interval '24 hours' and x.created_at < dl - interval '24 hours' then
- perform _notify(ids, '출책 마감까지 하루 남았어요', tl || ' · 마감 ' || to_char(dl at time zone 'Asia/Shanghai', 'MM/DD HH24:MI'), '#/match/'||x.id);
- sent := sent || '{"d1":true}';
- end if;
- if not sent ? 'h3' and now() >= dl - interval '3 hours' and x.created_at < dl - interval '3 hours' then
- perform _notify(ids, '출책 마감 3시간 전이에요', tl, '#/match/'||x.id); sent := sent || '{"h3":true}';
- end if;
- end if;
- if coalesce((nf->>'sum')::boolean,true) and not sent ? 'sum' and now() >= dl then
- select count(*) filter (where status='참석'), coalesce(sum(jsonb_array_length(coalesce(guests,'[]'))) filter (where status='참석'),0),
- count(*) filter (where status='불참'), count(*) filter (where status='미정') into y, g, nn, mm from attends where match_id=x.id;
- perform _notify(_ids(array['회장','부회장','총무','감독','코치']), '출책 마감 요약',
- tl || ' · 참석 ' || y || ' · 게스트 ' || g || ' · 불참 ' || nn || ' · 미정 ' || mm || ' · 미응답 ' || cardinality(ids), '#/match/'||x.id);
- sent := sent || '{"sum":true}';
- end if;
- if coalesce((nf->>'am')::boolean,true) and not sent ? 'am' and now() < x.starts_at
- and (now() at time zone 'Asia/Shanghai')::date = (x.starts_at at time zone 'Asia/Shanghai')::date and extract(hour from now() at time zone 'Asia/Shanghai') >= 7 then
- perform _notify(array(select member_id from attends where match_id=x.id and status='참석'), '오늘 경기예요',
- to_char(x.starts_at at time zone 'Asia/Shanghai', 'HH24:MI') || ' · ' || coalesce(nullif(x.venue,''), '구장 미정') || ' · ' || x.title, '#/match/'||x.id);
- sent := sent || '{"am":true}';
- end if;
- if sent is distinct from coalesce(x.rsvp_sent, '{}') then update matches set rsvp_sent = sent where id = x.id; end if;
- end loop;
-exception when others then null;  -- 알림에 문제가 생겨도 사이트 사용은 막지 않음
-end $$;
-revoke all on function _rsvp_tick() from public, anon, authenticated;
-do $cron2$ begin
- create extension if not exists pg_cron with schema pg_catalog;
- perform cron.schedule('wxfc-rsvp', '*/10 * * * *', 'select public._rsvp_tick()');
-exception when others then raise notice '출책 알림 예약 실패 (앱 접속 때 처리로 대신함): %', sqlerrm;
-end $cron2$;
 
 -- 상대팀: 이름만 저장 (경기의 opponent 글자와 이름으로 연결) · 감독·코치·회장의 공략 메모 · 회원 의견(GOOD/BAD)
 create table if not exists opponents(
@@ -955,10 +913,25 @@ begin
  end if;
  return jsonb_build_object('ok',true);
 
+ when 'leaveUser', 'restoreUser' then
+ -- 회원 삭제 = 탈퇴자 명단으로 이동(휴지통). 복귀하면 원래대로
+ if not adm then return _err('회장만 할 수 있습니다'); end if;
+ xid := (p_d->>'id')::bigint;
+ if coalesce((select dev from members where id=xid),false) then return _err('개발자(최고 관리자) 계정은 바꿀 수 없습니다'); end if;
+ if xid = me.id then return _err('본인은 탈퇴 처리할 수 없습니다'); end if;
+ if p_action = 'leaveUser' then
+ if (select role from members where id=xid) = '회장' then return _err('회장은 탈퇴 처리할 수 없습니다 (먼저 회장 인계)'); end if;
+ update members set left_at=current_date, role=case when role in ('부회장','총무','감독','코치') then '회원' else role end, video_admin=false where id=xid;
+ delete from sessions where member_id=xid;
+ else update members set left_at=null where id=xid; end if;
+ return jsonb_build_object('ok',true);
+
  when 'delUser' then
+ -- 완전 삭제: 탈퇴자 명단에 있는 사람(또는 가입 신청 거절)만
  if not adm then return _err('회장만 삭제할 수 있습니다'); end if;
  if coalesce((select dev from members where id=(p_d->>'id')::bigint),false) then return _err('개발자(최고 관리자) 계정은 삭제할 수 없습니다'); end if;
  if (p_d->>'id')::bigint = me.id then return _err('본인은 삭제할 수 없습니다'); end if;
+ if exists(select 1 from members where id=(p_d->>'id')::bigint and approved and left_at is null) then return _err('먼저 탈퇴 처리한 뒤 탈퇴자 명단에서 완전 삭제하세요'); end if;
  delete from members where id=(p_d->>'id')::bigint;
  return jsonb_build_object('ok',true);
 

@@ -297,6 +297,21 @@ begin
  ns||coalesce(' · '||nullif(trim(p_d->>'reason'),''), ''), '#/match/'||(p_d->>'id'));
  return jsonb_build_object('ok',true);
 
+ when 'attendRank' then
+ -- 연간 출석 순위: 그 해 지난 경기(취소 제외) 중 '참석'으로 출책한 횟수. 출석률은 가입 후 열린 경기 기준
+ n := coalesce(nullif(p_d->>'year','')::int, extract(year from now() at time zone 'Asia/Shanghai')::int);
+ return (with g as (select id, starts_at from matches where not coalesce(canceled,false) and starts_at < now()
+ and extract(year from starts_at at time zone 'Asia/Shanghai') = n),
+ r as (select m.id, m.name, m.photo, m.role,
+ (select count(*) from g join attends a on a.match_id=g.id and a.member_id=m.id and a.status='참석') cnt,
+ (select count(*) from g where g.starts_at >= date_trunc('month', m.created_at)) total
+ from members m where m.approved and m.left_at is null and not coalesce(m.dev,false))
+ select jsonb_build_object('year', n, 'games', (select count(*) from g),
+ 'years', coalesce((select jsonb_agg(distinct extract(year from starts_at at time zone 'Asia/Shanghai')::int) from matches),'[]'::jsonb),
+ 'list', coalesce((select jsonb_agg(jsonb_build_object('id',id,'name',name,'photo',photo,'role',role,'cnt',cnt,'total',total,
+ 'rate', case when total > 0 then round(cnt * 100.0 / total) end, 'rank', rk) order by rk, name)
+ from (select r.*, rank() over (order by cnt desc) rk from r) t),'[]'::jsonb)));
+
  when 'rsvpRemind' then
  if not staff then return _err('운영진만 알림을 보낼 수 있습니다'); end if;
  select array_agg(m.id) into ids from members m where m.approved and m.left_at is null and not coalesce(m.dev,false)

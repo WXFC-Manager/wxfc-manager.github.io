@@ -1,4 +1,4 @@
--- 패치: 출책(미리 참석 신청) · 회원별 게스트 · 출책 마감 · 출책 알림(10분마다) · 일정/장소 변경 · 경기 취소 · 구장 위치 자동 지정
+-- 패치: 연간 출석 순위 · (이전 패치 포함) 출책(미리 참석 신청) · 회원별 게스트 · 출책 마감 · 출책 알림(10분마다) · 일정/장소 변경 · 경기 취소 · 구장 위치 자동 지정
 set search_path=public, extensions;
 -- 출책: 회원이 데려오는 게스트(이 경기에만), 경기 취소·일정 변경 안내, 출책 알림 설정과 보낸 기록
 alter table attends add column if not exists guests jsonb default '[]';
@@ -346,6 +346,21 @@ begin
  perform _notify(_ids(null), case when coalesce((p_d->>'canceled')::boolean, true) then '경기가 취소되었어요' else '취소했던 경기를 다시 진행해요' end,
  ns||coalesce(' · '||nullif(trim(p_d->>'reason'),''), ''), '#/match/'||(p_d->>'id'));
  return jsonb_build_object('ok',true);
+
+ when 'attendRank' then
+ -- 연간 출석 순위: 그 해 지난 경기(취소 제외) 중 '참석'으로 출책한 횟수. 출석률은 가입 후 열린 경기 기준
+ n := coalesce(nullif(p_d->>'year','')::int, extract(year from now() at time zone 'Asia/Shanghai')::int);
+ return (with g as (select id, starts_at from matches where not coalesce(canceled,false) and starts_at < now()
+ and extract(year from starts_at at time zone 'Asia/Shanghai') = n),
+ r as (select m.id, m.name, m.photo, m.role,
+ (select count(*) from g join attends a on a.match_id=g.id and a.member_id=m.id and a.status='참석') cnt,
+ (select count(*) from g where g.starts_at >= date_trunc('month', m.created_at)) total
+ from members m where m.approved and m.left_at is null and not coalesce(m.dev,false))
+ select jsonb_build_object('year', n, 'games', (select count(*) from g),
+ 'years', coalesce((select jsonb_agg(distinct extract(year from starts_at at time zone 'Asia/Shanghai')::int) from matches),'[]'::jsonb),
+ 'list', coalesce((select jsonb_agg(jsonb_build_object('id',id,'name',name,'photo',photo,'role',role,'cnt',cnt,'total',total,
+ 'rate', case when total > 0 then round(cnt * 100.0 / total) end, 'rank', rk) order by rk, name)
+ from (select r.*, rank() over (order by cnt desc) rk from r) t),'[]'::jsonb)));
 
  when 'rsvpRemind' then
  if not staff then return _err('운영진만 알림을 보낼 수 있습니다'); end if;

@@ -229,7 +229,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WXFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612021008';
+const APPVER = '202612021033';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -559,7 +559,7 @@ async function home(){
     : '';
   const t0 = h.todo[0];
   const Q = [['wallet','회비','#/dues'],['chart','결산','#/report'],['video','영상','#/videos'],['cal','일정','#/matches'],
-             ['chat','요청사항','#/reqs'],['people','조직·회칙','#/org'],['mega','공지','#/notices'],['book','설명서','manual.html']];
+             ['chat','요청사항','#/reqs'],['people','조직·회칙','#/org'],['mega','공지','#/notices'],['book','설명서','manual.html?r=' + manualRole()]];
   V(`<div class="top"><img src="${LOGO}" alt=""><b>${CLUB} 축구회</b><a class="bell" href="#/me/noti" aria-label="알림">${ico('bell')}${$('#badge').style.display == 'none' ? '' : '<i></i>'}</a></div>
     <div class="hello"><div class="s">${esc(ME.name)}님, 안녕하세요</div>${head ? `<h1>${head}</h1>` : ''}</div>
     ${t0 ? `<a class="todo" href="#/${t0.kind}/${t0.id}"><span class="n">${h.todo.length}</span><span class="grow"><b>처리할 결재가 있어요</b><div class="s">${esc(t0.title)}${h.todo.length > 1 ? ` 외 ${h.todo.length - 1}건` : ''}</div></span>${ico('chev', 18)}</a>` : ''}
@@ -1411,7 +1411,7 @@ async function mePage(sec){
   const unread = r.notis.filter(n => !n.read).length;
   const back = '';
   const notiRow = n => `<a class="it ${n.read?'':'unread'}" href="${esc(safeLink(n.link))}"><div class="grow"><div style="font-weight:${n.read?400:700}">${esc(n.title)}</div><div class="sub">${esc(n.body)} · ${fdt(n.created_at)}</div></div><span class="link">›</span></a>`;
-  const tile = (i, t, u, b) => `<a class="it" ${/^#|\.(html|apk)$/.test(u) ? `href="${u}"` : `onclick="${u}"`} style="cursor:pointer;justify-content:flex-start;padding:12px 0">
+  const tile = (i, t, u, b) => `<a class="it" ${/^#|\.(html|apk)(\?|$)/.test(u) ? `href="${u}"` : `onclick="${u}"`} style="cursor:pointer;justify-content:flex-start;padding:12px 0">
     <span style="width:38px;height:38px;border-radius:12px;background:#F7F8FA;color:#4E5968;display:flex;align-items:center;justify-content:center;flex:none">${ico(i, 21)}</span>
     <span class="grow" style="font-size:16px">${t}</span>${typeof b == 'string' ? `<span class="sub" style="margin:0 4px 0 0">${esc(b)}</span>` : b ? `<span class="badge" style="position:static">${b > 99 ? '99+' : b}</span>` : ''}<span style="color:#B0B8C1">${ico('chev', 18)}</span></a>`;
 
@@ -1419,7 +1419,7 @@ async function mePage(sec){
     const md = await apiQuiet('myDues');
     const un = md ? md.months.filter(x => x.status == '미납' && (md.year < new Date().getFullYear() || x.m <= new Date().getMonth() + 1)).length : 0;
     const mine = [tile('bell', '알림', '#/me/noti', unread), md ? tile('wallet', '내 회비', '#/me/dues', un) : '', tile('shirt', '등번호 · 사이즈', 'meSize()', szText(ME) || '입력 안 함'), tile('cake', '생년월일', 'meBirth()', ME.birth ? ME.birth.replace(/-/g, '.') : '입력 안 함'), tile('lock', '비밀번호 변경', 'mePw()'),
-      tile('globe', LANG === 'zh' ? '한국어' : '中文', "$('#lang').click()"), tile('book', '사용 설명서', 'manual.html'), tile('down', '결제내역 CSV', 'meCsv()'), window.WXFCApp ? tile('phone', '알림 앱 링크 복사 (회원 공유용)', "copyText(location.origin + '/app/wxfc.apk')") : /Android/i.test(navigator.userAgent) ? tile('phone', '알림 앱 (폰 팝업 알림)', 'app/wxfc.apk') : ''].join('');
+      tile('globe', LANG === 'zh' ? '한국어' : '中文', "$('#lang').click()"), tile('book', '사용 설명서', 'manual.html?r=' + manualRole()), tile('down', '결제내역 CSV', 'meCsv()'), window.WXFCApp ? tile('phone', '알림 앱 링크 복사 (회원 공유용)', "copyText(location.origin + '/app/wxfc.apk')") : /Android/i.test(navigator.userAgent) ? tile('phone', '알림 앱 (폰 팝업 알림)', 'app/wxfc.apk') : ''].join('');
     const adm = [can ? tile('mega', '공지', '#/notices') : '', boss ? tile('people', '회원 관리', '#/me/members', waiting) : '',
       syncOk ? tile('video', '영상 연동', '#/me/sync') : '', boss ? tile('down', '백업', '#/me/backup') : '', realBoss ? tile('swap', '회장 인계', '#/me/handover') : ''].join('');
     V(`<div class="hero" style="display:flex;align-items:center;gap:16px"><div style="position:relative;flex:none">${avi(ME.photo, 68, '내 프로필 사진')}
@@ -1523,6 +1523,8 @@ async function mePage(sec){
   location.replace('#/me');
 }
 // 유니폼 사이즈: 누르면 목록이 내려오는 선택 칸 (상의·하의)
+// 설명서를 내 역할에 맞는 탭으로 열기
+const manualRole = () => !ME ? 'm' : ME.dev ? 'all' : ME.role == '총무' ? 't' : ['회장','부회장'].includes(ME.role) ? 'p' : ['감독','코치'].includes(ME.role) ? 'c' : 'm';
 const SIZES = ['S','M','L','XL','2XL','3XL','4XL'];
 const sizeSel = (label, cur, id) => `<div class="srow"><span class="lb">${label}</span><select id="${id}" aria-label="${label} 사이즈" class="${cur ? '' : 'none'}" onchange="this.classList.toggle('none', !this.value)"><option value="">선택</option>${SIZES.map(z => `<option ${z == cur ? 'selected' : ''}>${z}</option>`).join('')}</select></div>`;
 // 상의를 고르면 하의가 비어 있거나 상의와 같았을 때 같이 바뀜

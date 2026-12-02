@@ -4,48 +4,59 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>WXFC 사용 설명서</title>
-<meta name="theme-color" content="#1B3A5C">
+<meta name="theme-color" content="#FFFFFF">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&display=swap">
 <style>
-:root{--navy:#1B3A5C;--green:#2E7D32;--bg:#F2F5F8;--ink:#1F2A37;--sub:#5F6B7A}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.75 -apple-system,"PingFang SC","Malgun Gothic","Apple SD Gothic Neo",sans-serif}
+:root{--red:#D9141F;--ink:#191F28;--sub:#5B6572;--bg:#F2F4F6;--soft:#F2F4F6;--line:#E5E8EB}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.75 'Noto Sans KR',-apple-system,"Malgun Gothic","Apple SD Gothic Neo",sans-serif;letter-spacing:-.2px;word-break:keep-all;overflow-x:clip}
 .wrap{max-width:720px;margin:0 auto;padding:0 16px 80px}
-header{background:linear-gradient(135deg,var(--navy),var(--green));color:#fff;padding:36px 20px 30px;text-align:center}
-header h1{margin:6px 0 4px;font-size:28px}header p{margin:0;opacity:.85;font-size:15px}
-.back{display:inline-block;margin-top:14px;background:#fff;color:var(--navy);padding:9px 18px;border-radius:99px;font-weight:700;text-decoration:none;font-size:15px}
-nav.toc{background:#fff;border-radius:16px;padding:16px 18px;margin:18px 0;box-shadow:0 2px 10px rgba(0,0,0,.04)}
+header{background:#fff;padding:28px 20px 22px}
+header .in{max-width:720px;margin:0 auto}
+header h1{margin:0;font-size:28px;line-height:1.2;font-weight:800}header p{margin:6px 0 0;color:var(--sub);font-size:15px}
+.back{display:inline-flex;align-items:center;min-height:44px;margin-top:14px;background:var(--soft);color:var(--ink);padding:0 18px;border-radius:12px;font-weight:700;text-decoration:none;font-size:15px}
+.roles{position:sticky;top:0;z-index:5;background:var(--bg);padding:12px 0 8px;display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}
+.roles::-webkit-scrollbar{display:none}
+.roles button{flex:none;border:0;border-radius:99px;padding:0 16px;min-height:42px;font:inherit;font-size:15px;font-weight:700;background:#fff;color:var(--sub)}
+.roles button.on{background:var(--ink);color:#fff}
+.rnote{font-size:14px;color:var(--sub);margin:2px 2px 0}
+nav.toc{background:#fff;border-radius:16px;padding:16px 18px;margin:12px 0 18px}
 nav.toc b{display:block;margin-bottom:6px}
-nav.toc a{display:block;color:#1957A6;text-decoration:none;padding:5px 0;border-bottom:1px solid #EEF1F4}
+nav.toc a{display:block;color:var(--ink);text-decoration:none;padding:8px 0;border-bottom:1px solid var(--line)}
 nav.toc a:last-child{border:0}
-section{background:#fff;border-radius:16px;padding:20px 18px;margin:18px 0;box-shadow:0 2px 10px rgba(0,0,0,.04)}
-h2{margin:0 0 6px;font-size:22px;color:var(--navy)}
-h3{margin:22px 0 8px;font-size:18px}
-.who{display:inline-block;font-size:13px;font-weight:700;padding:3px 10px;border-radius:99px;background:#EEF3F8;color:var(--navy);margin-bottom:8px}
-.who.g{background:#DFF3E3;color:var(--green)}.who.r{background:#FDE2E1;color:#B3261E}
-ol{padding-left:22px;margin:8px 0}li{margin:6px 0}
+section{background:#fff;border-radius:16px;padding:20px 18px;margin:12px 0}
+h2{margin:0 0 6px;font-size:22px;line-height:1.3;font-weight:800}
+h3{margin:22px 0 8px;font-size:18px;font-weight:800;text-wrap:balance}
+h2{text-wrap:balance}
+.who{display:inline-block;font-size:13px;font-weight:700;padding:3px 10px;border-radius:8px;background:var(--soft);color:var(--sub);margin-left:4px;vertical-align:2px}
+.who.g{background:#E8F7EE;color:#0E6B35}.who.r{background:#FFECEC;color:#B3101E}
+ol,ul{padding-left:22px;margin:8px 0}li{margin:6px 0}
 figure{margin:14px 0;text-align:center}
-figure img{width:100%;max-width:320px;border-radius:14px;box-shadow:0 6px 18px rgba(0,0,0,.12);border:1px solid #E3E8EE}
+figure img{width:100%;max-width:320px;border-radius:14px;border:1px solid var(--line)}
 figcaption{font-size:14px;color:var(--sub);margin-top:8px}
-.tip{background:#FFF8E1;border-left:4px solid #FFC83D;border-radius:8px;padding:10px 14px;margin:12px 0;font-size:15px}
-.warn{background:#FDECEA;border-left:4px solid #E53935;border-radius:8px;padding:10px 14px;margin:12px 0;font-size:15px}
+.tip{background:var(--soft);border-radius:12px;padding:12px 14px;margin:12px 0;font-size:15px}
+.warn{background:#FFECEC;color:#7A0A14;border-radius:12px;padding:12px 14px;margin:12px 0;font-size:15px}
 .flow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:10px 0;font-size:15px;font-weight:700}
-.flow span{background:#EEF3F8;color:var(--navy);padding:6px 12px;border-radius:99px}.flow i{font-style:normal;color:#9AA5B1}
+.flow span{background:var(--soft);padding:6px 12px;border-radius:99px}.flow i{font-style:normal;color:var(--sub)}
 table{width:100%;border-collapse:collapse;font-size:15px;margin:10px 0}
-td,th{border-bottom:1px solid #EEF1F4;padding:8px 6px;text-align:left;vertical-align:top}th{color:var(--sub);font-weight:600}
-code{background:#EEF3F8;padding:1px 6px;border-radius:6px;font-size:15px}
-.red{color:#E53935;font-weight:700}
+td,th{border-bottom:1px solid var(--line);padding:8px 6px;text-align:left;vertical-align:top}th{color:var(--sub);font-weight:700}
+code{background:var(--soft);padding:1px 6px;border-radius:6px;font-size:15px;overflow-wrap:anywhere}
+.red{color:var(--red);font-weight:700}
+.hide{display:none!important}
+a{color:#B3101E}
 </style>
 </head>
 <body>
-<header>
-  <div style="font-size:44px">⚽</div>
+<header><div class="in">
   <h1>WXFC 사용 설명서</h1>
-  <p>컴퓨터를 몰라도 그림을 보며 따라 하면 됩니다</p>
+  <p>내 역할을 고르면 필요한 내용만 보여요. 그림을 보며 따라 하면 됩니다.</p>
   <a class="back" href="./">← 사이트로 돌아가기</a>
-</header>
+</div></header>
 <div class="wrap">
+<div class="roles" id="roles" role="tablist" aria-label="역할별 설명서"><button data-r="m">회원</button><button data-r="t">총무</button><button data-r="p">회장 · 부회장</button><button data-r="c">감독 · 코치</button><button data-r="all">전체 보기</button></div>
+<p class="rnote" id="rnote"></p>
 
-<nav class="toc"><b>📚 차례</b>
+<nav class="toc"><b>차례</b>
   <a href="#s1">1. 처음 시작하기 (가입·로그인)</a>
   <a href="#s2">2. 홈 화면 보기</a>
   <a href="#s2b">2-1. 경기 일정 (캘린더)</a>
@@ -56,17 +67,17 @@ code{background:#EEF3F8;padding:1px 6px;border-radius:6px;font-size:15px}
   <a href="#s4b">4-1. 투표 (기명)</a>
   <a href="#s5">5. 요청사항 (일반 회원)</a>
   <a href="#s6">6. 조직도와 회칙</a>
-  <a href="#s7">7. 회장 전용: 회원 관리</a>
+  <a href="#s7">7. 회원 관리 · 권한</a>
   <a href="#s7b">7-1. 알림 앱 (안드로이드)</a>
-  <a href="#s7c">7-2. 🎥 XbotGo 경기 영상 자동 연동</a>
+  <a href="#s7c">7-2. XbotGo 경기 영상 자동 연동</a>
   <a href="#s7d">7-3. 프로필 사진</a>
   <a href="#s7e">7-4. 참가 신청 (接龙)</a>
-  <a href="#s7f">7-5. 🗳 임원 선거</a>
-  <a href="#s8">8. ★ 인수인계 방법</a>
+  <a href="#s7f">7-5. 임원 선거</a>
+  <a href="#s8">8. 인수인계 방법</a>
   <a href="#s9">9. 문제가 생겼을 때</a>
 </nav>
 
-<p class="tip">💡 그림 속 <span class="red">빨간 테두리</span>가 눌러야 할 곳입니다.</p>
+<p class="tip">그림 속 <span class="red">빨간 테두리</span>가 눌러야 할 곳입니다.</p>
 
 <section id="s1">
   <h2>1. 처음 시작하기</h2>
@@ -79,17 +90,17 @@ code{background:#EEF3F8;padding:1px 6px;border-radius:6px;font-size:15px}
   </ol>
   <div class="tip"><b>회장이 미리 등록해 둔 회원</b>은 가입 신청 없이 <b>이름 + 초기 비밀번호 1234</b>로 로그인하면 됩니다. 처음 로그인하면 새 비밀번호로 바꾸는 창과 생년월일 입력 칸이 뜹니다.</div>
   <figure><img src="manual/01-login.jpg" alt="가입 신청 화면" loading="lazy"><figcaption>가입 신청 화면</figcaption></figure>
-  <div class="tip">📱 <b>앱처럼 쓰기:</b> 브라우저 메뉴(⋮ 또는 공유 버튼) → <b>'홈 화면에 추가'</b>를 누르면 휴대폰 바탕화면에 아이콘이 생깁니다.<br>
+  <div class="tip"><b>앱처럼 쓰기:</b> 브라우저 메뉴(⋮ 또는 공유 버튼) → <b>'홈 화면에 추가'</b>를 누르면 휴대폰 바탕화면에 아이콘이 생깁니다.<br>
   위챗 안에서 열었다면 오른쪽 위 <b>···</b> → <b>'브라우저로 열기'</b> 후에 추가하세요.</div>
-  <div class="tip">🔑 비밀번호를 잊었으면 회장에게 말하면 새 비밀번호로 바꿔 줍니다.</div>
+  <div class="tip">비밀번호를 잊었으면 회장에게 말하면 새 비밀번호로 바꿔 줍니다.</div>
   <h3>자동 로그인 · 중복 로그인</h3>
   <ul>
     <li><b>한 번 로그인하면</b> [로그아웃]을 누르기 전까지 <b>자동으로 로그인</b>됩니다.</li>
     <li><b>한 사람은 한 기기에서만</b> 로그인됩니다. 다른 휴대폰(또는 다른 브라우저)에서 로그인하면 이전 기기는 자동으로 로그아웃됩니다.</li>
     <li>내가 로그인한 적 없는데 로그아웃되었다면, 누군가 내 비밀번호로 들어간 것일 수 있습니다. <b>[내정보] → [비밀번호 변경]</b>을 바로 하세요.</li>
   </ul>
-  <div class="tip">🌐 <b>中文:</b> 로그인 화면 오른쪽 위 <b>[🇨🇳 中文]</b> 버튼, 또는 [내정보] → <b>[🌐 中文]</b>을 누르면 중국어로 바뀝니다.</div>
-  <div class="tip">⚠️ 위챗 안에서 연 사이트와 '홈 화면에 추가'한 사이트는 <b>서로 다른 기기로 취급</b>됩니다. 한쪽에서 로그인하면 다른 쪽은 로그아웃되니, 가능하면 <b>한 곳만</b> 쓰세요.</div>
+  <div class="tip"><b>中文:</b> 로그인 화면 오른쪽 위 <b>[🇨🇳 中文]</b> 버튼, 또는 [내정보] → <b>[中文]</b>을 누르면 중국어로 바뀝니다.</div>
+  <div class="tip">위챗 안에서 연 사이트와 '홈 화면에 추가'한 사이트는 <b>서로 다른 기기로 취급</b>됩니다. 한쪽에서 로그인하면 다른 쪽은 로그아웃되니, 가능하면 <b>한 곳만</b> 쓰세요.</div>
 </section>
 
 <section id="s2">
@@ -98,53 +109,53 @@ code{background:#EEF3F8;padding:1px 6px;border-radius:6px;font-size:15px}
   <p>로그인하면 처음 보이는 화면입니다.</p>
   <ul>
     <li><b>현재 잔액</b>: 회비 수입에서 지출을 뺀 금액이 자동으로 계산됩니다.</li>
-    <li><b>공지</b>: 회장·총무가 올린 공지 중 최신 3개가 보입니다 (📌 고정 공지는 맨 위). 제목을 누르면 내용이 펼쳐지고, <b>[전체 ›]</b>로 모든 공지를 봅니다.</li>
+    <li><b>공지</b>: 회장·총무가 올린 공지 중 최신 3개가 보입니다 (고정 공지는 맨 위). 제목을 누르면 내용이 펼쳐지고, <b>[전체 ›]</b>로 모든 공지를 봅니다.</li>
     <li><b>내가 처리할 일</b>: 운영진에게만 보입니다. 내 결재가 필요한 일이 여기 뜹니다.</li>
   </ul>
   <figure><img src="manual/02-home.jpg" alt="홈 화면" loading="lazy"><figcaption>홈 화면 (회장 계정)</figcaption></figure>
-  <div class="tip">↩️ 상세 화면 맨 위의 <b>‹ 뒤로</b>를 누르면 보던 목록의 <b>같은 위치</b>로 돌아갑니다. 확인·입력 창은 화면 아래에서 올라오며, 바깥을 누르면 취소됩니다. 글을 쓰던 중에 다른 화면으로 가려 하면 '작성 중인 내용이 있어요' 확인이 뜹니다.</div>
+  <div class="tip">상세 화면 맨 위의 <b>‹ 뒤로</b>를 누르면 보던 목록의 <b>같은 위치</b>로 돌아갑니다. 확인·입력 창은 화면 아래에서 올라오며, 바깥을 누르면 취소됩니다. 글을 쓰던 중에 다른 화면으로 가려 하면 '작성 중인 내용이 있어요' 확인이 뜹니다.</div>
   <h3>아래쪽 메뉴</h3>
   <table>
-    <tr><th>🏠 홈</th><td>잔액·공지·할 일</td></tr>
-    <tr><th>📅 일정</th><td>경기 일정 캘린더</td></tr>
-    <tr><th>💳 결제</th><td>돈을 쓴 내역 전체</td></tr>
-    <tr><th>🗓 회의</th><td>회의 안건·회의록</td></tr>
-    <tr><th>👤 내정보</th><td>맨 위에 내 회비·최근 알림 요약, 아래 <b>내 메뉴</b> 버튼(알림·내 회비·비밀번호·中文·설명서·CSV)과 <b>관리</b> 버튼(공지·회원 관리·영상 연동·백업·회장 인계, 권한 있는 사람만)</td></tr>
+    <tr><th>홈</th><td>잔액·공지·할 일</td></tr>
+    <tr><th>일정</th><td>경기 일정 캘린더</td></tr>
+    <tr><th>결제</th><td>돈을 쓴 내역 전체</td></tr>
+    <tr><th>회의</th><td>회의 안건·회의록</td></tr>
+    <tr><th>내정보</th><td>맨 위에 내 회비·최근 알림 요약, 아래 <b>내 메뉴</b> 버튼(알림·내 회비·비밀번호·中文·설명서·CSV)과 <b>관리</b> 버튼(공지·회원 관리·영상 연동·백업·회장 인계, 권한 있는 사람만)</td></tr>
   </table>
   <h3>홈 화면 바로가기</h3>
   <table>
-    <tr><th>💰 회비</th><td>내 회비와 전체 회원 납부 현황</td></tr>
-    <tr><th>📊 결산</th><td>월별·연간 수입·지출</td></tr>
-    <tr><th>💬 요청사항</th><td>회원 건의·요청</td></tr>
-    <tr><th>👥 조직·회칙</th><td>운영진 명단, 회칙 파일</td></tr>
-    <tr><th>🎥 영상 보기</th><td>XbotGo 경기 영상 목록 (10개씩)</td></tr>
-    <tr><th>📖 설명서</th><td>이 사용 설명서</td></tr>
+    <tr><th>회비</th><td>내 회비와 전체 회원 납부 현황</td></tr>
+    <tr><th>결산</th><td>월별·연간 수입·지출</td></tr>
+    <tr><th>요청사항</th><td>회원 건의·요청</td></tr>
+    <tr><th>조직·회칙</th><td>운영진 명단, 회칙 파일</td></tr>
+    <tr><th>영상 보기</th><td>XbotGo 경기 영상 목록 (10개씩)</td></tr>
+    <tr><th>설명서</th><td>이 사용 설명서</td></tr>
   </table>
-  <div class="tip">🔔 빨간 숫자는 새 알림 개수입니다. <b>내정보</b>를 누르면 알림을 볼 수 있습니다.</div>
+  <div class="tip">빨간 숫자는 새 알림 개수입니다. <b>내정보</b>를 누르면 알림을 볼 수 있습니다.</div>
 </section>
 
 <section id="s2b">
   <h2>2-1. 경기 일정 (캘린더)</h2>
   <span class="who">보기: 모든 회원</span> <span class="who g">등록: 운영진</span>
-  <p>아래 메뉴 <b>[📅 일정]</b>에서 달력으로 경기 일정을 봅니다. <b>초록 점</b>이 있는 날이 경기 날입니다.</p>
+  <p>아래 메뉴 <b>[일정]</b>에서 달력으로 경기 일정을 봅니다. <b>초록 점</b>이 있는 날이 경기 날입니다.</p>
   <ol>
     <li><b>‹ ›</b> 버튼으로 달을 넘깁니다.</li>
     <li>날짜를 누르면 그날 경기가 아래에 나옵니다. 그 아래에는 <b>다가오는 경기</b> 목록이 있습니다.</li>
-    <li>경기를 누르면 시간, 구장, 메모가 보이고, <b>[🗺 고덕지도에서 위치 보기]</b>로 위치를 확인할 수 있습니다.</li>
+    <li>경기를 누르면 시간, 구장, 메모가 보이고, <b>[고덕지도에서 위치 보기]</b>로 위치를 확인할 수 있습니다.</li>
   </ol>
   <figure><img src="manual/20-matches.jpg" alt="경기 일정 캘린더" loading="lazy"><figcaption>경기 일정 캘린더</figcaption></figure>
   <figure><img src="manual/21-match.jpg" alt="경기 상세" loading="lazy"><figcaption>경기 상세 화면</figcaption></figure>
   <div class="tip">출석 체크는 기존에 쓰는 <b>출석 미니프로그램</b>에서 합니다.</div>
   <h3>경기 등록하기 <span class="who g">운영진</span></h3>
   <ol>
-    <li><b>[📅 일정]</b> → 오른쪽 아래 <b>[+ 경기 등록]</b></li>
+    <li><b>[일정]</b> → 오른쪽 아래 <b>[+ 경기 등록]</b></li>
     <li>경기 이름, 상대팀, 날짜·시간, <b>경기 방식</b>(11인제·9인제 등)을 적습니다.</li>
     <li><b>구장 이름</b>을 적습니다. 전에 쓴 구장은 목록에서 고르면 주소도 자동으로 채워집니다.</li>
     <li>(선택) 고덕지도 앱에서 구장 → <b>공유 → 링크 복사</b> 후 <b>'고덕지도 공유 링크'</b> 칸에 붙여넣으면 정확한 위치가 열립니다.</li>
     <li><b>[등록하고 회원에게 알림]</b> → 경기 화면의 <b>[경기 일정 공유]</b>로 단톡방에 알립니다.</li>
   </ol>
   <figure><img src="manual/22-match-new.jpg" alt="경기 등록" loading="lazy"><figcaption>경기 등록 화면</figcaption></figure>
-  <div class="tip">🔧 사이트 관리자 참고: 출석 체크 기능은 지워지지 않고 <b>숨겨져</b> 있습니다. <code>index.html</code>의 <code>const ATTEND = false;</code>를 <code>true</code>로 바꾸면 다시 나타납니다.</div>
+  <div class="tip">사이트 관리자 참고: 출석 체크 기능은 지워지지 않고 <b>숨겨져</b> 있습니다. <code>index.html</code>의 <code>const ATTEND = false;</code>를 <code>true</code>로 바꾸면 다시 나타납니다.</div>
 </section>
 
 <section id="s3">
@@ -163,7 +174,7 @@ code{background:#EEF3F8;padding:1px 6px;border-radius:6px;font-size:15px}
   </ol>
   <figure><img src="manual/04-paynew.jpg" alt="결제안 작성" loading="lazy"><figcaption>결제안 작성 화면</figcaption></figure>
 
-  <div class="tip">⏭ 결재·지급완료를 하면 내가 처리할 <b>다음 건으로 자동 이동</b>합니다. 결제 목록은 20건씩 보이고 아래 <b>[더보기]</b>로 이어서 봅니다.</div>
+  <div class="tip">결재·지급완료를 하면 내가 처리할 <b>다음 건으로 자동 이동</b>합니다. 결제 목록은 20건씩 보이고 아래 <b>[더보기]</b>로 이어서 봅니다.</div>
   <h3>② 회장 승인 <span class="who">회장</span></h3>
   <ol>
     <li>홈의 <b>'내가 처리할 일'</b> 또는 알림에서 해당 결제안을 엽니다.</li>
@@ -189,7 +200,7 @@ code{background:#EEF3F8;padding:1px 6px;border-radius:6px;font-size:15px}
 
   <h3>⑤ 회비 등 수입 등록 <span class="who">회장·총무</span></h3>
   <p><b>[결제]</b> → 파란색 <b>[+ 수입 등록]</b> → 제목(예: 11월 회비)과 금액 입력 → 등록. 바로 잔액에 더해집니다.</p>
-  <div class="tip">📤 각 상세 화면 맨 아래 <b>[위챗 단톡방 공유 문구 복사]</b>를 누르고 단톡방에 붙여넣으면 회원들에게 알릴 수 있습니다.</div>
+  <div class="tip">각 상세 화면 맨 아래 <b>[위챗 단톡방 공유 문구 복사]</b>를 누르고 단톡방에 붙여넣으면 회원들에게 알릴 수 있습니다.</div>
 </section>
 
 <section id="s3b">
@@ -197,7 +208,7 @@ code{background:#EEF3F8;padding:1px 6px;border-radius:6px;font-size:15px}
   <span class="who">모든 회원</span>
   <p>홈 화면의 금액은 <b>처음부터 지금까지 누적</b>입니다. 월별·연도별 금액은 <b>결산</b> 화면에서 봅니다.</p>
   <ol>
-    <li>홈 화면 잔액 아래 <b>[📊 월별·연간 결산 ›]</b> (또는 [결제] 메뉴 맨 위 버튼)</li>
+    <li>홈 화면 잔액 아래 <b>[월별·연간 결산 ›]</b> (또는 [결제] 메뉴 맨 위 버튼)</li>
     <li>오른쪽 위에서 <b>연도</b>를 고르고, <b>[연간] [1월] [2월] …</b> 중 원하는 기간을 누릅니다.</li>
     <li>기간 수입·지출, <b>전기 이월</b>(그 전까지 남은 돈), <b>기말 잔액</b>, 항목별 지출, 내역이 나옵니다.</li>
     <li>연말 정산: 연도를 고르고 <b>[연간]</b> → <b>[결산 요약 복사]</b>로 단톡방에 공유하거나 <b>[엑셀(CSV) 내려받기]</b>.</li>
@@ -209,23 +220,23 @@ code{background:#EEF3F8;padding:1px 6px;border-radius:6px;font-size:15px}
 <section id="s3c">
   <h2>3-2. 회비 납부 현황</h2>
   <span class="who">보기: 모든 회원</span> <span class="who g">체크: 회장·총무</span>
-  <p>회원별로 이번 달 회비를 냈는지 한눈에 봅니다. 홈 화면 잔액 아래에 <b>이번 달 내 회비 상태</b>가 보이고, <b>[👤 내정보]</b>와 회비 화면 맨 위의 <b>🙋 내 회비</b> 칸에서 <b>1~12월 내 납부 상태</b>를 볼 수 있습니다 (✓ 납부, 🏅 연납, 미납, 면제, ⏸ 일시중단, - 가입 전).</p>
+  <p>회원별로 이번 달 회비를 냈는지 한눈에 봅니다. 홈 화면 잔액 아래에 <b>이번 달 내 회비 상태</b>가 보이고, <b>[내정보]</b>와 회비 화면 맨 위의 <b>내 회비</b> 칸에서 <b>1~12월 내 납부 상태</b>를 볼 수 있습니다 (납부, 연납, 미납, 면제, 일시중단, - 가입 전).</p>
   <figure><img src="manual/29-me.jpg" alt="내 회비" loading="lazy"><figcaption>내정보 화면의 '내 회비'</figcaption></figure>
   <ol>
-    <li><b>[결제]</b> → <b>[💰 회비 납부 현황]</b> (또는 홈의 '이번 달 회비' 칸)</li>
+    <li><b>[결제]</b> → <b>[회비 납부 현황]</b> (또는 홈의 '이번 달 회비' 칸)</li>
     <li><b>‹ ›</b>로 달을 고릅니다.</li>
     <li><span class="who">회장·총무</span> 처음 한 번 <b>월 회비</b>, <b>연납 금액</b>(1년 일시납, 예: 2000), <b>연납 기한</b>을 적고 <b>[설정 저장]</b>.</li>
     <li><span class="who">회장·총무</span> 회비를 받으면 그 회원 옆 칸을 <b>'납부'</b>로 바꿉니다. 사정이 있는 회원은 <b>'면제'</b>.</li>
-    <li><span class="who">회장·총무</span> 1년 회비를 한 번에 낸 회원은 <b>'연납'</b>을 고릅니다. 연회비가 수입으로 한 번 등록되고, <b>그해 모든 달이 자동으로 납부</b>로 표시됩니다. 연납한 회원은 <b>🏅 연회비 완납</b> 칸에 이름이 나옵니다.</li>
-    <li><b>[🔔 미납자에게 알림 보내기]</b>로 안 낸 사람에게만 알림, <b>[납부 현황 복사]</b>로 단톡방 공유.</li>
+    <li><span class="who">회장·총무</span> 1년 회비를 한 번에 낸 회원은 <b>'연납'</b>을 고릅니다. 연회비가 수입으로 한 번 등록되고, <b>그해 모든 달이 자동으로 납부</b>로 표시됩니다. 연납한 회원은 <b>연회비 완납</b> 칸에 이름이 나옵니다.</li>
+    <li><b>[미납자에게 알림 보내기]</b>로 안 낸 사람에게만 알림, <b>[납부 현황 복사]</b>로 단톡방 공유.</li>
   </ol>
   <figure><img src="manual/26-dues.jpg" alt="회비 납부 현황" loading="lazy"><figcaption>회비 납부 현황 (총무 화면)</figcaption></figure>
-  <h3>🎫 면제 대상 · ⏸ 일시중단 <span class="who">회장·총무</span></h3>
+  <h3>면제 대상 · 일시중단 <span class="who">회장·총무</span></h3>
   <p>회원 이름 옆 <b>[⋯]</b>을 누르면 설정 창이 열립니다.</p>
   <ul>
-    <li><b>🎫 회비 면제 대상</b>: 총무처럼 회비를 아예 안 내는 사람. <b>'매달 자동으로 면제'</b>를 체크하고 사유를 적은 뒤 <b>[면제 대상 저장]</b>. 매달 자동으로 '면제 대상'으로 표시됩니다.</li>
-    <li><b>⏸ 일시중단</b>: 부상·출장 등으로 잠시 회비를 멈출 때. <b>시작 달</b>과 <b>끝 달</b>을 고르고(기본 3개월) 사유를 적은 뒤 <b>[일시중단 추가]</b>. 기간은 자유롭게 정할 수 있고, 일찍 끝내려면 목록에서 <b>[삭제]</b> 후 다시 추가합니다.</li>
-    <li>면제·일시중단인 사람은 <b>미납 인원에서 빠지고, 미납 알림도 가지 않습니다</b>. 화면 위 <b>'⏸ 일시중단 · 🎫 면제 대상'</b> 칸에서 모두가 볼 수 있습니다.</li>
+    <li><b>회비 면제 대상</b>: 총무처럼 회비를 아예 안 내는 사람. <b>'매달 자동으로 면제'</b>를 체크하고 사유를 적은 뒤 <b>[면제 대상 저장]</b>. 매달 자동으로 '면제 대상'으로 표시됩니다.</li>
+    <li><b>일시중단</b>: 부상·출장 등으로 잠시 회비를 멈출 때. <b>시작 달</b>과 <b>끝 달</b>을 고르고(기본 3개월) 사유를 적은 뒤 <b>[일시중단 추가]</b>. 기간은 자유롭게 정할 수 있고, 일찍 끝내려면 목록에서 <b>[삭제]</b> 후 다시 추가합니다.</li>
+    <li>면제·일시중단인 사람은 <b>미납 인원에서 빠지고, 미납 알림도 가지 않습니다</b>. 화면 위 <b>'일시중단 · 면제 대상'</b> 칸에서 모두가 볼 수 있습니다.</li>
     <li>'면제'(이번 달만)는 그 달 한 번만 빼 줄 때 씁니다.</li>
   </ul>
   <figure><img src="manual/28-dues-more.jpg" alt="면제 대상·일시중단 설정" loading="lazy"><figcaption>[⋯]을 누르면 나오는 설정 창</figcaption></figure>
@@ -269,7 +280,7 @@ code{background:#EEF3F8;padding:1px 6px;border-radius:6px;font-size:15px}
   <p>회의에서 정할 일을 회원 투표로 결정할 때 씁니다. <b>기명 투표</b>라서 누가 무엇을 골랐는지 모두에게 보입니다.</p>
   <h3>① 투표 만들기 <span class="who g">운영진</span></h3>
   <ol>
-    <li>확정(승인)된 회의를 열고 아래쪽 <b>🗳 투표</b> 칸의 <b>[+ 투표 만들기]</b></li>
+    <li>확정(승인)된 회의를 열고 아래쪽 <b>투표</b> 칸의 <b>[+ 투표 만들기]</b></li>
     <li>투표 제목과 선택지를 <b>한 줄에 하나씩</b> 적습니다. 마감 시간은 필요하면 정합니다.</li>
     <li><b>[투표 시작하고 회원에게 알림]</b></li>
   </ol>
@@ -280,7 +291,7 @@ code{background:#EEF3F8;padding:1px 6px;border-radius:6px;font-size:15px}
   <h3>③ 투표하기 <span class="who">모든 회원</span></h3>
   <ol>
     <li>단톡방의 링크를 누릅니다. (로그인이 안 되어 있으면 로그인 후 <b>바로 투표 화면</b>으로 갑니다)</li>
-    <li>원하는 선택지를 <b>누르면 끝</b>입니다. ✅ 표시가 내 선택입니다.</li>
+    <li>원하는 선택지를 <b>누르면 끝</b>입니다. 표시가 내 선택입니다.</li>
     <li>마감 전에는 다른 선택지를 눌러 <b>바꿀 수 있습니다</b>.</li>
   </ol>
   <figure><img src="manual/18-vote.jpg" alt="투표 화면" loading="lazy"><figcaption>투표 화면 — 선택지별 인원과 이름, 아직 투표 안 한 사람이 보입니다</figcaption></figure>
@@ -294,7 +305,7 @@ code{background:#EEF3F8;padding:1px 6px;border-radius:6px;font-size:15px}
   <span class="who">모든 회원</span>
   <p>일반 회원이 운영진에게 건의하거나 요청할 때 씁니다. <b>일반 회원이 글을 쓸 수 있는 유일한 곳</b>입니다.</p>
   <ol>
-    <li>홈 화면 바로가기 <b>[💬 요청사항]</b> → <b>[+ 요청하기]</b></li>
+    <li>홈 화면 바로가기 <b>[요청사항]</b> → <b>[+ 요청하기]</b></li>
     <li>제목과 내용을 적고 <b>[보내기]</b> → 운영진 모두에게 알림이 갑니다.</li>
     <li>운영진이 답변하면 나에게 알림이 옵니다.</li>
   </ol>
@@ -307,7 +318,7 @@ code{background:#EEF3F8;padding:1px 6px;border-radius:6px;font-size:15px}
 <section id="s6">
   <h2>6. 조직도와 회칙</h2>
   <span class="who">모든 회원</span>
-  <p>홈 화면 바로가기 <b>[👥 조직·회칙]</b>에서 운영진 명단과 회칙 파일을 볼 수 있습니다. 회칙은 <b>[열기]</b>를 누르면 됩니다.</p>
+  <p>홈 화면 바로가기 <b>[조직·회칙]</b>에서 운영진 명단과 회칙 파일을 볼 수 있습니다. 회칙은 <b>[열기]</b>를 누르면 됩니다.</p>
   <figure><img src="manual/14-org.jpg" alt="조직도와 회칙" loading="lazy"><figcaption>조직도와 회칙</figcaption></figure>
   <h3>유니폼 사이즈 조사 <span class="who">공지: 회장·총무 · 응답: 모든 회원</span></h3>
   <p>공지를 쓸 때 <b>'유니폼 사이즈 조사'</b>를 체크하면 사이즈 조사 공지가 됩니다. 회원이 열면 <b>내정보의 상의·하의·등번호</b>가 미리 채워져 있어서, 맞으면 <b>[이대로 신청]</b>만 누르면 됩니다. 바꿔서 신청하면 "내 정보도 바꿀까요?"를 묻습니다.</p>
@@ -322,34 +333,34 @@ code{background:#EEF3F8;padding:1px 6px;border-radius:6px;font-size:15px}
 </section>
 
 <section id="s7">
-  <h2>7. 회장 전용: 회원 관리</h2>
+  <h2>7. 회원 관리 · 권한</h2>
   <span class="who">회장</span>
-  <p><b>[내정보] → 관리 → [🛠 회원 관리]</b> 버튼을 누릅니다. 가입 대기자가 있으면 버튼에 빨간 숫자가 붙습니다.</p>
+  <p><b>[내정보] → 관리 → [회원 관리]</b> 버튼을 누릅니다. 가입 대기자가 있으면 버튼에 빨간 숫자가 붙습니다.</p>
   <p>각 회원 옆 <b>영상 버튼</b>을 누르면 <b>영상 관리 권한</b>(새 영상 가져오기 · 영상 제목/경기 연결 · 숨기기)을 주거나 뺍니다. 빨간색이면 권한이 있습니다. 회장은 항상 가능합니다.</p>
   <figure><img src="manual/15-members.jpg" alt="회원 관리" loading="lazy"><figcaption>회원 관리</figcaption></figure>
   <table>
     <tr><th>가입 승인</th><td>'가입 승인 대기' 회원의 <b>[승인]</b> (모르는 사람은 <b>[거절]</b>)</td></tr>
     <tr><th>운영진 지정</th><td>이름 옆 칸을 눌러 <b>부회장 / 총무 / 감독 / 코치 / 회원 / 게스트</b> 중 선택. 게스트를 '회원'으로 바꾸면 복권됩니다</td></tr>
-    <tr><th>직책 이름</th><td><b>[⋯]</b> → <b>[✏️ 직책 이름 변경]</b> (예: 경기이사)</td></tr>
-    <tr><th>비밀번호 초기화</th><td><b>[⋯]</b> → <b>[🔑 비밀번호 초기화]</b> → 새 비밀번호를 정해서 본인에게 알려 주기</td></tr>
+    <tr><th>직책 이름</th><td><b>[⋯]</b> → <b>[직책 이름 변경]</b> (예: 경기이사)</td></tr>
+    <tr><th>비밀번호 초기화</th><td><b>[⋯]</b> → <b>[비밀번호 초기화]</b> → 새 비밀번호를 정해서 본인에게 알려 주기</td></tr>
     <tr><th>회원 삭제</th><td><b>[⋯]</b> → <b>[회원 삭제]</b> (탈퇴한 회원)</td></tr>
-    <tr><th>💾 전체 백업</th><td>[내정보] → <b>[💾 백업]</b> → <b>[💾 전체 백업 받기]</b> → 휴대폰에 파일 저장. <b>한 달에 한 번</b> 받아서 위챗 '파일 전송 도우미'나 클라우드에 보관 (위챗 안에서 안 되면 브라우저로 열기)</td></tr>
+    <tr><th>전체 백업</th><td>[내정보] → <b>[백업]</b> → <b>[전체 백업 받기]</b> → 휴대폰에 파일 저장. <b>한 달에 한 번</b> 받아서 위챗 '파일 전송 도우미'나 클라우드에 보관 (위챗 안에서 안 되면 브라우저로 열기)</td></tr>
     <tr><th>저장 공간</th><td>같은 칸에 <b>사용량 / 1024MB</b>가 보입니다. 80%를 넘으면 빨간색으로 알려 줍니다</td></tr>
-    <tr><th>공지</th><td>[내정보] → <b>[📢 공지]</b> (또는 홈 공지 칸의 [전체 ›]) → <b>[+ 공지 쓰기]</b>. 📌 상단 고정, 게시 종료일(지나면 홈에서 내려감), 전체 회원 알림을 고를 수 있습니다. 공지 목록에서 펼쳐서 ✏️ 수정·삭제</td></tr>
+    <tr><th>공지</th><td>[내정보] → <b>[공지]</b> (또는 홈 공지 칸의 [전체 ›]) → <b>[+ 공지 쓰기]</b>. 상단 고정, 게시 종료일(지나면 홈에서 내려감), 전체 회원 알림을 고를 수 있습니다. 공지 목록에서 펼쳐서 수정·삭제</td></tr>
   </table>
   <h3>권한 정리</h3>
   <table>
     <tr><th></th><th>일반 회원</th><th>운영진</th></tr>
-    <tr><td>모든 내역 보기</td><td>✅</td><td>✅</td></tr>
-    <tr><td>요청사항 쓰기</td><td>✅</td><td>✅</td></tr>
-    <tr><td>투표하기</td><td>✅</td><td>✅</td></tr>
-    <tr><td>경기 등록·수정</td><td>❌</td><td>✅</td></tr>
-    <tr><td>투표 만들기·마감</td><td>❌</td><td>✅</td></tr>
-    <tr><td>결제안·회의 안건 올리기</td><td>❌</td><td>✅</td></tr>
-    <tr><td>결재</td><td>❌</td><td>회장·부회장</td></tr>
-    <tr><td>지급완료</td><td>❌</td><td>총무</td></tr>
-    <tr><td>영상 가져오기·정리</td><td>회장이 🎥 지정 시</td><td>회장 + 🎥 지정된 사람</td></tr>
-    <tr><td>영상 동기화 키 만들기</td><td>❌</td><td>회장·부회장</td></tr>
+    <tr><td>모든 내역 보기</td><td></td><td></td></tr>
+    <tr><td>요청사항 쓰기</td><td></td><td></td></tr>
+    <tr><td>투표하기</td><td></td><td></td></tr>
+    <tr><td>경기 등록·수정</td><td></td><td></td></tr>
+    <tr><td>투표 만들기·마감</td><td></td><td></td></tr>
+    <tr><td>결제안·회의 안건 올리기</td><td></td><td></td></tr>
+    <tr><td>결재</td><td></td><td>회장·부회장</td></tr>
+    <tr><td>지급완료</td><td></td><td>총무</td></tr>
+    <tr><td>영상 가져오기·정리</td><td>회장이 지정 시</td><td>회장 + 지정된 사람</td></tr>
+    <tr><td>영상 동기화 키 만들기</td><td></td><td>회장·부회장</td></tr>
   </table>
 </section>
 
@@ -359,7 +370,7 @@ code{background:#EEF3F8;padding:1px 6px;border-radius:6px;font-size:15px}
   <p>결재 요청·송금 요청·요청사항이 오면 <b>휴대폰 상단에 팝업 알림</b>이 뜨는 앱입니다. 회비 미납 알림, 경기 일정, 결재 요청 등 모든 알림이 옵니다. 중국에서는 구글 알림이 막혀 있어서, 앱이 <b>1분마다 새 알림을 직접 확인</b>합니다 (최대 1분 늦게 올 수 있음).</p>
   <h3>① 설치</h3>
   <ol>
-    <li>휴대폰 <b>브라우저(삼성 인터넷·크롬)</b>로 사이트에 로그인 → <b>[내정보]</b> → 내 메뉴 <b>[📱 알림 앱]</b> (안드로이드 휴대폰에서만 보임)<br>또는 주소창에 <code>wxfc-manager.github.io/app/wxfc.apk</code></li>
+    <li>휴대폰 <b>브라우저(삼성 인터넷·크롬)</b>로 사이트에 로그인 → <b>[내정보]</b> → 내 메뉴 <b>[알림 앱]</b> (안드로이드 휴대폰에서만 보임)<br>또는 주소창에 <code>wxfc-manager.github.io/app/wxfc.apk</code></li>
     <li>다운로드가 끝나면 <b>[열기]</b> → '출처를 알 수 없는 앱' 안내가 나오면 <b>[설정] → 이 출처 허용</b> 켜기 → 뒤로 가서 <b>[설치]</b></li>
     <li>'Play 프로텍트' 경고가 뜨면 <b>[세부정보 더보기] → [무시하고 설치]</b> (스토어에 올리지 않은 앱이라 나오는 안내입니다)</li>
   </ol>
@@ -384,23 +395,23 @@ code{background:#EEF3F8;padding:1px 6px;border-radius:6px;font-size:15px}
     <li><b>앱 업데이트</b>: 새 버전이 나오면 <b>기존 앱을 삭제한 뒤</b> 새로 설치하세요 (보안을 위해 매번 새 서명 키를 쓰기 때문). 앱은 사이트를 그대로 보여주므로 사이트 기능이 바뀌어도 앱 업데이트는 거의 필요 없습니다.</li>
     <li>아이폰은 지원하지 않습니다.</li>
   </ul>
-  <div class="tip">💾 앱에서 <b>백업·엑셀(CSV)</b>을 받으면 휴대폰 <b>다운로드/WXFC</b> 폴더에 저장되고, 바로 <b>보내기 창</b>이 떠서 위챗 '파일 전송 도우미' 등으로 보낼 수 있습니다 (안드로이드 10 이상). 닫으면 저장만 됩니다.</div>
+  <div class="tip">앱에서 <b>백업·엑셀(CSV)</b>을 받으면 휴대폰 <b>다운로드/WXFC</b> 폴더에 저장되고, 바로 <b>보내기 창</b>이 떠서 위챗 '파일 전송 도우미' 등으로 보낼 수 있습니다 (안드로이드 10 이상). 닫으면 저장만 됩니다.</div>
 </section>
 
 <section id="s7c">
-  <h2>7-2. 🎥 XbotGo 경기 영상 자동 연동</h2>
+  <h2>7-2. XbotGo 경기 영상 자동 연동</h2>
   <span class="who">보기: 모든 회원</span> <span class="who r">설정: 회장·부회장</span> <span class="who g">영상 관리: 회장 + 회장이 지정한 사람</span>
-  <p>XbotGo 클라우드에 올라간 영상을 <b>8시간마다 자동으로</b> 가져와, 경기 일정에 연결합니다. 회원은 <b>홈 화면 [🎥 영상 보기]</b> 버튼(또는 📅 일정 → [🎥 경기 영상 보기])이나 경기 화면에서 바로 봅니다. 영상 목록은 10개씩 페이지로 나뉩니다.</p>
+  <p>XbotGo 클라우드에 올라간 영상을 <b>8시간마다 자동으로</b> 가져와, 경기 일정에 연결합니다. 회원은 <b>홈 화면 [영상 보기]</b> 버튼(또는 일정 → [경기 영상 보기])이나 경기 화면에서 바로 봅니다. 영상 목록은 10개씩 페이지로 나뉩니다.</p>
   <h3>보는 방법 <span class="who">모든 회원</span></h3>
   <ul>
     <li>영상을 누르면 사이트 안에서 재생됩니다. 영상 안의 재생바로 이동하고, 아래 <b>10초 뒤로 / 10초 앞으로</b>, <b>0.5× ~ 2×</b> 속도 버튼을 쓸 수 있습니다.</li>
-    <li><b>[⛶ 크게 보기]</b>를 누르면 가로 전체화면으로 바뀌고, 위쪽에 <b>10초 이동·속도 버튼</b>이 그대로 나옵니다. 3초 동안 안 만지면 버튼이 숨고, 화면을 누르면 다시 나옵니다. <b>[✕ 작게]</b>로 돌아옵니다.</li>
+    <li><b>[크게 보기]</b>를 누르면 가로 전체화면으로 바뀌고, 위쪽에 <b>10초 이동·속도 버튼</b>이 그대로 나옵니다. 3초 동안 안 만지면 버튼이 숨고, 화면을 누르면 다시 나옵니다. <b>[작게]</b>로 돌아옵니다.</li>
     <li>원본 화질이라 데이터를 많이 씁니다. <b>와이파이</b>에서 보세요.</li>
   </ul>
   <h3>처음 설정 <span class="who r">회장·부회장</span></h3>
   <ol>
-    <li>사이트 <b>[내정보] → 관리 → [🎥 영상 연동] → [🔑 동기화 키 새로 만들기]</b> → 나온 키를 복사해 둡니다 (한 번만 보임).</li>
-    <li>같은 칸 <b>[🔒 XbotGo 비밀번호 → MD5 변환]</b> → XbotGo 비밀번호 입력 → <b>[변환]</b> → 나온 32자리를 복사해 둡니다. (비밀번호는 휴대폰 안에서만 변환되고 저장·전송되지 않습니다)</li>
+    <li>사이트 <b>[내정보] → 관리 → [영상 연동] → [동기화 키 새로 만들기]</b> → 나온 키를 복사해 둡니다 (한 번만 보임).</li>
+    <li>같은 칸 <b>[XbotGo 비밀번호 → MD5 변환]</b> → XbotGo 비밀번호 입력 → <b>[변환]</b> → 나온 32자리를 복사해 둡니다. (비밀번호는 휴대폰 안에서만 변환되고 저장·전송되지 않습니다)</li>
     <li>휴대폰 브라우저(데스크톱 사이트 켜기)로 <code>github.com/WXFC-Manager/wxfc-manager.github.io</code> → <b>Settings → Secrets and variables → Actions → New repository secret</b> 에서 3개를 만듭니다.
       <table>
         <tr><th>Name</th><th>Secret (값)</th></tr>
@@ -409,30 +420,30 @@ code{background:#EEF3F8;padding:1px 6px;border-radius:6px;font-size:15px}
         <tr><td><code>WXFC_SYNC_KEY</code></td><td>1번에서 만든 키</td></tr>
       </table></li>
     <li>같은 저장소 <b>Actions → xbotgo-sync → Run workflow</b>를 눌러 바로 한 번 실행해 봅니다.</li>
-    <li>1~2분 뒤 사이트 <b>[내정보] → [🎥 영상 연동]</b>에 '연동된 영상 ○개 · 마지막 동기화 ✅'가 보이면 완료입니다.</li>
+    <li>1~2분 뒤 사이트 <b>[내정보] → [영상 연동]</b>에 '연동된 영상 ○개 · 마지막 동기화 '가 보이면 완료입니다.</li>
   </ol>
   <h3>영상 관리자가 할 수 있는 것 <span class="who g">회장 + 지정된 사람</span></h3>
-  <p>영상 관리 권한은 회장이 <b>[내정보] → [🛠 회원 관리]</b>에서 회원 옆 <b>🎥 버튼</b>으로 줍니다.</p>
+  <p>영상 관리 권한은 회장이 <b>[내정보] → [회원 관리]</b>에서 회원 옆 <b>버튼</b>으로 줍니다.</p>
   <ul>
-    <li>영상 화면 아래 <b>✏️ 영상 정보</b>에서 제목(예: 전반전)을 붙이거나, 연결된 경기를 바꾸거나, 영상을 숨길 수 있습니다. (XbotGo 원본은 그대로)</li>
+    <li>영상 화면 아래 <b>영상 정보</b>에서 제목(예: 전반전)을 붙이거나, 연결된 경기를 바꾸거나, 영상을 숨길 수 있습니다. (XbotGo 원본은 그대로)</li>
     <li><b>경기 시작 ~ 경기 종료 후 1일 안</b>에 찍힌 영상은 그 경기에 자동 연결됩니다 (경기 종료는 시작 + 3시간으로 봅니다). 경기를 나중에 등록해도 이미 올라온 영상이 붙습니다. 경기 일정이 없으면 '경기 영상' 목록에만 나옵니다.</li>
     <li>영상 화면에서 연결된 경기를 직접 바꾸거나 '연결 안 함'으로 하면, 그 영상은 더 이상 자동으로 바뀌지 않습니다.</li>
-    <li><b>[🔄 새 영상 가져오기]</b> (홈 → [🎥 영상 보기] 화면 맨 아래): 영상을 막 올렸을 때 누르면 <b>10~20분 안에</b> 가져옵니다. 평소에는 8시간마다 자동으로 가져옵니다.</li>
+    <li><b>[새 영상 가져오기]</b> (홈 → [영상 보기] 화면 맨 아래): 영상을 막 올렸을 때 누르면 <b>10~20분 안에</b> 가져옵니다. 평소에는 8시간마다 자동으로 가져옵니다.</li>
     <li><b>XbotGo에서 지운 영상</b>: 자동 가져오기 때 두 번 연속 XbotGo 목록에 없으면 사이트에서도 자동으로 사라집니다(보통 8~16시간 뒤). 바로 빼려면 영상 화면에서 <b>[이 영상 숨기기]</b>를 누르세요.</li>
     <li>XbotGo에서 <b>편집한 영상</b>도 클라우드에 올라가 처리가 끝나면 똑같이 가져옵니다.</li>
   </ul>
-  <div class="warn">⚠️ 이 기능은 XbotGo가 공식 제공하는 연동이 아니라 XbotGo 화면이 쓰는 방식을 그대로 사용합니다. XbotGo가 구조를 바꾸면 자동 연동이 멈출 수 있습니다 (마지막 동기화에 ❌ 표시). 재생이 안 되면 XbotGo 화면을 끼워 보여주는 방식으로 자동 전환됩니다.</div>
-  <div class="tip">🔐 XbotGo 비밀번호를 바꾸면 2번(MD5)을 다시 만들어 <code>XBOTGO_PW_MD5</code> 값을 바꿔 주세요. 인수인계 때는 새 회장이 1~3번을 다시 하면 됩니다.</div>
+  <div class="warn">이 기능은 XbotGo가 공식 제공하는 연동이 아니라 XbotGo 화면이 쓰는 방식을 그대로 사용합니다. XbotGo가 구조를 바꾸면 자동 연동이 멈출 수 있습니다 (마지막 동기화에 표시). 재생이 안 되면 XbotGo 화면을 끼워 보여주는 방식으로 자동 전환됩니다.</div>
+  <div class="tip">XbotGo 비밀번호를 바꾸면 2번(MD5)을 다시 만들어 <code>XBOTGO_PW_MD5</code> 값을 바꿔 주세요. 인수인계 때는 새 회장이 1~3번을 다시 하면 됩니다.</div>
 </section>
 
 <section id="s7d">
   <h2>7-3. 프로필 사진</h2>
   <span class="who">모든 회원</span>
   <ol>
-    <li><b>가입할 때</b> 동그란 사진 자리의 📷 버튼을 누르고 사진을 고릅니다. (안 올려도 됩니다)</li>
+    <li><b>가입할 때</b> 동그란 사진 자리의 버튼을 누르고 사진을 고릅니다. (안 올려도 됩니다)</li>
     <li>화면 가운데 <b>동그란 점선</b>이 나오면, 손가락으로 사진을 옮기고 두 손가락(또는 아래 막대)으로 확대해 얼굴을 맞춘 뒤 <b>[완료]</b>.</li>
     <li>사진을 올리지 않으면 <b>축구회 로고</b>가 프로필 사진으로 보입니다.</li>
-    <li>가입한 뒤에도 <b>[내정보] → 사진의 📷</b> → 새 사진 고르기 / 축구회 로고로 바꾸기.</li>
+    <li>가입한 뒤에도 <b>[내정보] → 사진의 </b> → 새 사진 고르기 / 축구회 로고로 바꾸기.</li>
   </ol>
   <figure><img src="manual/40-reg.jpg" alt="가입 화면" loading="lazy"><figcaption>가입 화면 (사진 없으면 로고)</figcaption></figure>
   <figure><img src="manual/41-crop.jpg" alt="사진 맞추기" loading="lazy"><figcaption>점선 안에 얼굴 맞추기</figcaption></figure>
@@ -445,19 +456,19 @@ code{background:#EEF3F8;padding:1px 6px;border-radius:6px;font-size:15px}
   <h3>만들기</h3>
   <ol>
     <li>[내정보] → <b>[공지]</b> → <b>[+ 공지 쓰기]</b></li>
-    <li>제목·내용을 쓰고 <b>✋ 참가 신청 받기</b>를 체크 → 신청 마감(선택), 메모 칸 이름(선택, 예: 유니폼 사이즈)</li>
+    <li>제목·내용을 쓰고 <b>참가 신청 받기</b>를 체크 → 신청 마감(선택), 메모 칸 이름(선택, 예: 유니폼 사이즈)</li>
     <li><b>[공지 올리기]</b> → 홈 공지에 뜨고 전체 회원에게 알림이 갑니다.</li>
   </ol>
   <h3>신청하기</h3>
   <p>홈 공지의 <b>[신청하기]</b> → 공지 화면에서 <b>[신청하기]</b> 한 번. 신청하면 "신청했어요"로 바뀌고, 마감 전까지 [취소]할 수 있습니다. 회원에게는 명단과 인원이 보이지 않습니다.</p>
   <figure><img src="manual/42-signup.jpg" alt="참가 신청" loading="lazy"><figcaption>회원 화면</figcaption></figure>
   <h3>명단 (운영진)</h3>
-  <p>공지 화면의 <b>[신청 ○명 · 명단 보기]</b> → 순번대로 명단. <b>[위챗 接龙 문구 복사]</b>를 누르면 "#接龙 / 제목 / 1. 이름 …" 모양으로 복사되어 단톡방에 바로 붙여 넣을 수 있습니다. <b>[+ 대리 등록]</b>으로 가입 안 한 사람도 넣고, ✕로 빼고, <b>[마감하기]</b>로 마감합니다.</p>
+  <p>공지 화면의 <b>[신청 ○명 · 명단 보기]</b> → 순번대로 명단. <b>[위챗 接龙 문구 복사]</b>를 누르면 "#接龙 / 제목 / 1. 이름 …" 모양으로 복사되어 단톡방에 바로 붙여 넣을 수 있습니다. <b>[+ 대리 등록]</b>으로 가입 안 한 사람도 넣고, 로 빼고, <b>[마감하기]</b>로 마감합니다.</p>
   <figure><img src="manual/43-signup-list.jpg" alt="신청 명단" loading="lazy"><figcaption>운영진 명단 화면</figcaption></figure>
 </section>
 
 <section id="s7f">
-  <h2>7-5. 🗳 임원 선거</h2>
+  <h2>7-5. 임원 선거</h2>
   <span class="who">추천·투표: 모든 회원</span> <span class="who r">시작·확정·재투표: 회장</span>
   <ol>
     <li><b>시작 (회장)</b>: [내정보] → [공지] → <b>[+ 임원 선거]</b> → 추천 마감·취임일(기본 다음 해 1월 1일) → <b>[추천 시작]</b>. 공지와 알림이 갑니다.</li>
@@ -467,7 +478,7 @@ code{background:#EEF3F8;padding:1px 6px;border-radius:6px;font-size:15px}
     <li><b>결과</b>: 투표가 끝나면 득표수가 모두에게 공개됩니다. <b>동점</b>이면 회장이 <b>[재투표 시작]</b> → 동점자끼리 다시 투표합니다.</li>
     <li><b>취임</b>: 취임일이 되면 당선자의 직책이 <b>자동으로</b> 바뀝니다. 총무·코치는 새 회장이 <b>[내정보] → [회원 관리]</b>에서 지정합니다.</li>
   </ol>
-  <div class="tip">🔒 <b>익명 보장:</b> 사이트에는 "누가 투표했는지"(중복 방지용)와 "후보별 표 수"만 저장되고, 누가 누구를 골랐는지는 어디에도 남지 않습니다. 회장이나 관리자도 알 수 없습니다.</div>
+  <div class="tip"><b>익명 보장:</b> 사이트에는 "누가 투표했는지"(중복 방지용)와 "후보별 표 수"만 저장되고, 누가 누구를 골랐는지는 어디에도 남지 않습니다. 회장이나 관리자도 알 수 없습니다.</div>
   <figure><img src="manual/44-nominate.jpg" alt="추천" loading="lazy"><figcaption>추천 화면</figcaption></figure>
   <figure><img src="manual/45-confirm.jpg" alt="후보 확정" loading="lazy"><figcaption>후보 확정 (회장)</figcaption></figure>
   <figure><img src="manual/46-vote.jpg" alt="투표" loading="lazy"><figcaption>익명 투표</figcaption></figure>
@@ -475,14 +486,14 @@ code{background:#EEF3F8;padding:1px 6px;border-radius:6px;font-size:15px}
 </section>
 
 <section id="s8">
-  <h2>8. ★ 인수인계 방법</h2>
+  <h2>8. 인수인계 방법</h2>
   <span class="who r">회장이 바뀔 때 꼭 하세요</span>
   <p>인수인계는 <b>두 가지</b>입니다. ①은 버튼 하나, ②는 고장 대비용입니다.</p>
 
   <div class="tip"><b>최고 관리자(root)</b>: 유지보수 담당자만 아는 별도 계정입니다. 회장이 바뀌어도 <b>회원 관리 · 백업 · 영상 연동 · 자동 관리 설정</b> 권한을 계속 가집니다. 회장도 이 계정의 역할을 바꾸거나 삭제할 수 없습니다. 회원 명단·회비·알림에는 나오지 않고, 결재·선거 같은 회장 고유 업무는 하지 않습니다. 계정 만들기와 비밀번호 변경은 Supabase SQL에서 <code>select set_root('비밀번호');</code>로만 합니다.</div>
   <h3>① 프로그램 안 회장 인계 (1분)</h3>
   <ol>
-    <li><b>[내정보]</b> → 관리 → <b>[🤝 회장 인계]</b></li>
+    <li><b>[내정보]</b> → 관리 → <b>[회장 인계]</b></li>
     <li><b>'새 회장 선택'</b>에서 다음 회장을 고릅니다.</li>
     <li><b>[회장 인계하기]</b> → 확인. 나는 자동으로 일반 회원이 됩니다.</li>
   </ol>
@@ -491,7 +502,7 @@ code{background:#EEF3F8;padding:1px 6px;border-radius:6px;font-size:15px}
 
   <h3>② 사이트 관리 계정 넘기기 (10분, 고장 대비)</h3>
   <p>사이트는 <b>GitHub</b>(화면)과 <b>Supabase</b>(데이터) 두 곳에 있습니다. 평소에는 들어갈 일이 없지만, 고장 났을 때를 위해 관리자를 넘겨 둡니다.</p>
-  <div class="warn">⚠️ 이전 관리자가 <b>나가기 전에</b> 해야 합니다. 나간 뒤에는 넘길 수 없습니다.</div>
+  <div class="warn">이전 관리자가 <b>나가기 전에</b> 해야 합니다. 나간 뒤에는 넘길 수 없습니다.</div>
   <p><b>새 관리자가 할 일</b></p>
   <ol>
     <li><b>github.com</b> 에서 회원가입 (이메일만 있으면 됨, 휴대폰 번호 불필요)</li>
@@ -505,7 +516,7 @@ code{background:#EEF3F8;padding:1px 6px;border-radius:6px;font-size:15px}
     <li>수락이 끝난 것을 확인한 뒤, 이전 관리자는 두 곳에서 <b>Leave(나가기)</b></li>
   </ol>
   <div class="tip">사이트 주소, 회원, 결제 기록, 파일은 <b>그대로</b> 유지됩니다. 회원들은 아무것도 할 필요 없습니다.</div>
-  <div class="tip">📝 회장은 <b>[내정보] → [🤝 회장 인계] → 관리 메모</b>에 GitHub 조직 이름 등 필요한 정보를 적어 두세요. 회장 인계 시 함께 넘어갑니다.</div>
+  <div class="tip">회장은 <b>[내정보] → [회장 인계] → 관리 메모</b>에 GitHub 조직 이름 등 필요한 정보를 적어 두세요. 회장 인계 시 함께 넘어갑니다.</div>
 </section>
 
 <section id="s9">
@@ -513,7 +524,7 @@ code{background:#EEF3F8;padding:1px 6px;border-radius:6px;font-size:15px}
   <table>
     <tr><th>증상</th><th>해결</th></tr>
     <tr><td>'서버가 응답하지 않습니다' / 계속 '불러오는 중'</td><td>사이트 관리자가 <b>supabase.com/dashboard</b> → <b>wxfc</b> 프로젝트 → <b>'Paused'</b>라고 되어 있으면 <b>[Restore]</b> 버튼. 몇 분 뒤 다시 접속.</td></tr>
-    <tr><td>갑자기 로그아웃됨</td><td>다른 기기(또는 위챗↔브라우저)에서 로그인하면 이전 쪽은 로그아웃됩니다. 본인이 아니라면 비밀번호를 바꾸세요.</td></tr>
+    <tr><td>갑자기 로그아웃됨</td><td>다른 기기(또는 위챗브라우저)에서 로그인하면 이전 쪽은 로그아웃됩니다. 본인이 아니라면 비밀번호를 바꾸세요.</td></tr>
     <tr><td>운영진 앱 알림이 안 옴</td><td>상단에 'WXFC 알림 대기 중'이 있는지 확인 → 없으면 앱을 한 번 열기. 갤럭시 배터리 설정(7-1 ③)을 다시 확인. 다른 곳에서 로그인했다면 앱에서 다시 로그인.</td></tr>
     <tr><td>오랜만에 들어갔더니 로그아웃됨</td><td>보안을 위해 로그인은 <b>180일</b>이 지나면 만료됩니다. 다시 로그인하세요.</td></tr>
     <tr><td>'5번 틀려 잠겼습니다'</td><td>보안을 위해 10분간 잠깁니다. 10분 뒤 다시 시도하거나, 비밀번호가 기억나지 않으면 회장에게 초기화를 요청하세요.</td></tr>
@@ -523,11 +534,46 @@ code{background:#EEF3F8;padding:1px 6px;border-radius:6px;font-size:15px}
     <tr><td>위챗 안에서 파일 저장이 안 됨</td><td>오른쪽 위 <b>···</b> → <b>'브라우저로 열기'</b> 후 다시 시도.</td></tr>
     <tr><td>사이트가 아예 안 열림</td><td>잠시 후 다시 시도. 계속 안 되면 VPN을 켜거나 끄고 시도.</td></tr>
   </table>
-  <div class="tip">💾 <b>백업:</b> 회장은 [내정보] → [💾 백업] → <b>[💾 전체 백업 받기]</b>로 한 달에 한 번 저장해 두세요. 문제가 생기면 이 파일로 복구할 수 있습니다.</div>
-  <div class="tip">🛠 서버를 직접 관리하거나 재시작할 일은 없습니다. 3일마다 자동으로 깨워 주는 기능이 설치되어 있습니다.</div>
+  <div class="tip"><b>백업:</b> 회장은 [내정보] → [백업] → <b>[전체 백업 받기]</b>로 한 달에 한 번 저장해 두세요. 문제가 생기면 이 파일로 복구할 수 있습니다.</div>
+  <div class="tip">서버를 직접 관리하거나 재시작할 일은 없습니다. 3일마다 자동으로 깨워 주는 기능이 설치되어 있습니다.</div>
 </section>
 
-<p style="text-align:center"><a class="back" style="background:var(--navy);color:#fff" href="./">← 사이트로 돌아가기</a></p>
+<p style="text-align:center"><a class="back" href="./">← 사이트로 돌아가기</a></p>
 </div>
+<script>
+// 역할별 설명서: 섹션·소제목마다 볼 사람(m 회원 · t 총무 · p 회장·부회장 · c 감독·코치)을 정해 고른 역할만 보여 줌
+{
+const ALL = 'mtpc', S = 'tpc';
+// 소제목(h3) 글자 → 볼 사람. 없으면 섹션 기본값
+const H3 = [['경기 등록하기',S],['결제안 올리기',S],['회장 승인','p'],['부회장 승인','p'],['총무 송금','t'],['회비 등 수입 등록','tp'],['면제 대상','tp'],['회비 미납 자동 관리','tp'],
+  ['안건 올리기',S],['② 결재','p'],['회의록 쓰기',S],['투표 만들기',S],['위챗 단톡방에 공유',S],['투표하기',ALL],['④ 마감',S],['답변하기',S],['회칙 올리기','tp'],['게스트 참가비','tp'],
+  ['처음 설정','p'],['영상 관리자가 할 수 있는 것','p'],['만들기','tp'],['명단 (운영진)',S],['권한 정리',S],['프로그램 안 회장 인계','p'],['사이트 관리 계정 넘기기','p']];
+const SEC = { s7:'p', s8:'p' };
+const NAME = { m:'회원', t:'총무', p:'회장 · 부회장', c:'감독 · 코치', all:'전체' };
+const blocks = [];
+document.querySelectorAll('section').forEach(sec => {
+  const def = SEC[sec.id] || ALL; let cur = def, list = [];
+  [...sec.children].forEach(el => {
+    if(el.tagName == 'H2'){ el.dataset.r = def; return }
+    if(el.tagName == 'H3'){ const t = el.textContent; const m = H3.find(([k]) => t.includes(k)); cur = m ? m[1] : def }
+    el.dataset.r = cur; list.push(el);
+  });
+  blocks.push({ sec, list });
+});
+function show(r){
+  try { localStorage.setItem('wxfc_manual_role', r) } catch(_){}
+  document.querySelectorAll('#roles button').forEach(b => { b.classList.toggle('on', b.dataset.r == r); b.setAttribute('aria-selected', b.dataset.r == r) });
+  blocks.forEach(({ sec, list }) => { let any = false;
+    list.forEach(el => { const ok = r == 'all' || el.dataset.r.includes(r); el.classList.toggle('hide', !ok); if(ok) any = true });
+    const ok = r == 'all' || any;
+    sec.classList.toggle('hide', !ok);
+    const a = document.querySelector(`nav.toc a[href="#${sec.id}"]`); if(a) a.classList.toggle('hide', !ok) });
+  document.getElementById('rnote').textContent = r == 'all' ? '모든 역할의 설명을 보고 있어요.' : `${NAME[r]}에게 필요한 내용만 보고 있어요. 다른 역할은 위에서 고르세요.`;
+}
+document.getElementById('roles').onclick = e => { const b = e.target.closest('[data-r]'); if(b) show(b.dataset.r) };
+let r0 = new URLSearchParams(location.search).get('r'); if(!NAME[r0]) { try { r0 = localStorage.getItem('wxfc_manual_role') } catch(_){} }
+show(NAME[r0] ? r0 : 'm');
+}
+</script>
 </body>
 </html>

@@ -3,6 +3,7 @@ package cn.wxfc.manager;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.NotificationManager;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -163,6 +164,37 @@ public class MainActivity extends Activity {
       if (!TOKEN.matcher(t).matches()) return;
       if (!t.equals(Store.token(MainActivity.this))) Store.setToken(MainActivity.this, t);
       runOnUiThread(() -> PollService.start(MainActivity.this));
+    }
+
+    /** 알림이 제대로 오는지 점검: "noti=1;battery=1" (1=정상). 우리 사이트에서 온 호출만 받습니다. */
+    @JavascriptInterface public String notiStatus() {
+      if (!isOurs(Uri.parse(curUrl))) return "";
+      boolean noti = Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+      noti = noti && getSystemService(NotificationManager.class).areNotificationsEnabled();
+      PowerManager pm = getSystemService(PowerManager.class);
+      boolean bat = pm == null || pm.isIgnoringBatteryOptimizations(getPackageName());
+      return "noti=" + (noti ? 1 : 0) + ";battery=" + (bat ? 1 : 0);
+    }
+
+    /** 점검 화면의 버튼: battery = 절전 예외 요청 창, 그 밖 = 이 앱 설정 화면 */
+    @JavascriptInterface public void openSettings(String what) {
+      if (!isOurs(Uri.parse(curUrl))) return;
+      runOnUiThread(() -> {
+        try {
+          if ("battery".equals(what)) {
+            @SuppressLint("BatteryLife")
+            Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()));
+            startActivity(i);
+          } else if ("noti".equals(what) && Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+              && shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTI);
+          } else {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+          }
+        } catch (Exception e) {
+          try { startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))); } catch (Exception ignored) { }
+        }
+      });
     }
 
     /** 백업(.json)·엑셀(.csv)을 휴대폰 '다운로드/WXFC' 폴더에 저장하고 보내기 창을 띄움. 우리 사이트에서 온 호출만 받습니다. */

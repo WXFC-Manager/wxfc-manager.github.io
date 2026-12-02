@@ -954,7 +954,7 @@ end $$;
 
 -- 권한: 앱이 부를 수 있는 함수는 4개뿐
 revoke execute on all functions in schema public from public, anon, authenticated;
-grant execute on function ping(), register(text,text,text,text,text,text,text), login(text,text), api(text,text,jsonb), video_sync(text,jsonb,jsonb) to anon, authenticated;
+grant execute on function ping(), register(text,text,text,text,text,text,text), login(text,text,text), api(text,text,jsonb), video_sync(text,jsonb,jsonb) to anon, authenticated;
 
 -- 파일 저장소 (사진·회의자료·회칙, 파일당 20MB)
 insert into storage.buckets(id,name,public,file_size_limit)

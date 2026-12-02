@@ -1,6 +1,5 @@
--- 패치: 탈퇴자 명단(휴지통) · 상대팀 저장·공략 메모·회원 의견(GOOD/BAD) · 구장 기억 · 연간 출석 순위 · (이전 패치 포함) 출책(미리 참석 신청) · 회원별 게스트 · 출책 마감 · 출책 알림(10분마다) · 일정/장소 변경 · 경기 취소 · 구장 위치 자동 지정
+-- 패치: 알림 앱·사이트 따로 로그인 · 탈퇴자 명단(휴지통) · 상대팀 저장·공략 메모·회원 의견(GOOD/BAD) · 구장 기억 · 연간 출석 순위 · (이전 패치 포함) 출책(미리 참석 신청) · 회원별 게스트 · 출책 마감 · 출책 알림(10분마다) · 일정/장소 변경 · 경기 취소 · 구장 위치 자동 지정
 set search_path=public, extensions;
--- 출책: 회원이 데려오는 게스트(이 경기에만), 경기 취소·일정 변경 안내, 출책 알림 설정과 보낸 기록
 alter table attends add column if not exists guests jsonb default '[]';
 alter table matches add column if not exists canceled boolean default false;
 alter table matches add column if not exists lat double precision;  -- 구장 위치 (휴대폰 GPS, WGS-84)
@@ -10,7 +9,6 @@ alter table matches add column if not exists changed_at timestamptz;
 alter table matches add column if not exists rsvp_notify jsonb default '{"reg":true,"pre":true,"sum":true,"am":true}';
 alter table matches add column if not exists rsvp_sent jsonb default '{}';
 
--- 상대팀: 이름만 저장 (경기의 opponent 글자와 이름으로 연결) · 감독·코치·회장의 공략 메모 · 회원 의견(GOOD/BAD)
 create table if not exists opponents(
  id bigint generated always as identity primary key, name text unique not null,
  memo text default '', memo_by text, memo_at timestamptz, created_at timestamptz default now());
@@ -18,7 +16,6 @@ create table if not exists opp_notes(
  id bigint generated always as identity primary key, opp_id bigint references opponents(id) on delete cascade,
  match_id bigint references matches(id) on delete set null, member_id bigint references members(id) on delete cascade,
  kind text default 'BAD', body text, created_at timestamptz default now());
--- 구장: 한 번 쓴 구장 이름·주소를 기억 (경기를 지워도 남음)
 create table if not exists venues(
  id bigint generated always as identity primary key, name text unique not null, address text default '', updated_at timestamptz default now());
 alter table venues enable row level security;
@@ -29,6 +26,35 @@ alter table opp_notes enable row level security;
 update opp_notes set kind = case kind when '잘한 점' then 'GOOD' else 'BAD' end where kind not in ('GOOD','BAD');
 alter table opp_notes alter column kind set default 'BAD';
 insert into opponents(name) select distinct trim(opponent) from matches where trim(coalesce(opponent,'')) <> '' on conflict(name) do nothing;
+
+alter table sessions add column if not exists kind text default 'web';
+drop function if exists login(text, text);
+create or replace function login(p_name text, p_pw text, p_kind text default 'web') returns jsonb
+language plpgsql security definer set search_path=public, extensions as $$
+declare m members; t uuid; k text := case when p_kind = 'app' then 'app' else 'web' end;
+begin
+ select * into m from members where name = trim(coalesce(p_name,''));
+ if m.id is null then return _err('이름 또는 비밀번호가 틀립니다'); end if;
+ if m.lock_until is not null and m.lock_until > now() then
+ return _err('비밀번호를 5번 틀려 잠겼습니다. '||ceil(extract(epoch from m.lock_until - now())/60)::int||'분 뒤에 다시 시도하세요');
+ end if;
+ if m.pw <> crypt(coalesce(p_pw,''), m.pw) then
+ update members set fail_count = case when coalesce(fail_count,0) + 1 >= 5 then 0 else coalesce(fail_count,0) + 1 end,
+ lock_until = case when coalesce(fail_count,0) + 1 >= 5 then now() + interval '10 minutes' else lock_until end where id = m.id;
+ if coalesce(m.fail_count,0) + 1 >= 5 then return _err('비밀번호를 5번 틀려 10분간 잠겼습니다'); end if;
+ return _err('이름 또는 비밀번호가 틀립니다 ('||(coalesce(m.fail_count,0)+1)||'/5)');
+ end if;
+ update members set fail_count = 0, lock_until = null where id = m.id;
+ if m.left_at is not null then return _err('탈퇴 처리된 회원입니다. 회장에게 문의하세요'); end if;
+ if not m.approved then return _err('회장 승인 대기 중입니다'); end if;
+ if exists(select 1 from sessions where member_id = m.id and coalesce(kind,'web') = k) then
+ delete from sessions where member_id = m.id and coalesce(kind,'web') = k;
+ perform _notify(array[m.id], '새 기기에서 로그인됨', case when k='app' then '다른 휴대폰의 알림 앱' else '다른 브라우저(사이트)' end || '에서 로그인해 이전 기기는 자동 로그아웃되었습니다. 본인이 아니라면 바로 비밀번호를 바꾸세요', '#/me');
+ end if;
+ insert into sessions(member_id, kind) values(m.id, k) returning token into t;
+ return jsonb_build_object('token',t);
+end $$;
+grant execute on function login(text,text,text) to anon, authenticated;
 
 create or replace function api(p_token text, p_action text, p_d jsonb default '{}') returns jsonb
 language plpgsql security definer set search_path=public, extensions as $$
@@ -43,7 +69,6 @@ begin
  p_d := coalesce(p_d,'{}');
  perform _elect_apply();
  perform _dues_daily();
- -- 출책 알림: 10분 예약 실행이 없을 때를 대비해 접속 때도 (5분에 한 번만)
  if not exists(select 1 from config where k='rsvp_tick' and (v->>'at')::timestamptz > now() - interval '5 minutes') then
  insert into config values('rsvp_tick', jsonb_build_object('at', now())) on conflict(k) do update set v=excluded.v;
  perform _rsvp_tick();
@@ -163,12 +188,10 @@ begin
  insert into dues(member_id,ym,status,amount,paid_at,by_name,pay_id) values(xid, left(ns,4), '연납', amt, now(), me.name, pid);
  return jsonb_build_object('ok',true);
  end if;
- -- 연납을 취소하고 월별로 바꾸는 경우: 연납 기록과 자동 수입 삭제
  delete from pays where id = (select pay_id from dues where member_id=xid and ym=left(ns,4));
  delete from dues where member_id=xid and ym=left(ns,4);
  amt := coalesce(nullif(p_d->>'amount','')::numeric, (select (v->>'amount')::numeric from config where k='dues'), 0);
  if p_d->>'status' = '납부' and amt <= 0 then return _err('먼저 월 회비 금액을 정해 주세요'); end if;
- -- 이전에 자동 등록된 수입은 지우고 다시 계산
  delete from pays where id = (select pay_id from dues where member_id=xid and ym=ns);
  if p_d->>'status' = '미납' then
  delete from dues where member_id=xid and ym=ns;
@@ -270,7 +293,6 @@ begin
  lat=nullif(p_d->>'lat','')::float8, lng=nullif(p_d->>'lng','')::float8,
  rsvp_sent = case when nullif(p_d->>'deadline','')::timestamptz is distinct from x2.deadline or (p_d->>'starts_at')::timestamptz <> x2.starts_at then '{}'::jsonb else rsvp_sent end
  where id=xid;
- -- 일정·장소·형식이 바뀌면 안내문을 남기고 전체에 알림. '출책 다시 받기'면 기존 출책을 지움
  ns := concat_ws(' · ',
  case when (p_d->>'starts_at')::timestamptz <> x2.starts_at then '시간 '||to_char(x2.starts_at at time zone 'Asia/Shanghai','MM/DD HH24:MI')||' → '||to_char((p_d->>'starts_at')::timestamptz at time zone 'Asia/Shanghai','MM/DD HH24:MI') end,
  case when coalesce(p_d->>'venue','') <> coalesce(x2.venue,'') then '구장 '||coalesce(nullif(x2.venue,''),'미정')||' → '||coalesce(nullif(p_d->>'venue',''),'미정') end,
@@ -352,7 +374,6 @@ begin
  from opponents o where o.id=xid);
 
  when 'oppSave' then
- -- 새 팀 추가·이름 변경: 운영진 / 공략 메모: 감독·코치·회장
  xid := nullif(p_d->>'id','')::bigint; ns := left(trim(coalesce(p_d->>'name','')),40);
  if p_d ? 'memo' then
  if not (adm or me.role in ('회장','감독','코치')) then return _err('공략 메모는 감독·코치·회장만 쓸 수 있습니다'); end if;
@@ -397,7 +418,6 @@ begin
  return jsonb_build_object('ok',true);
 
  when 'attendRank' then
- -- 연간 출석 순위: 그 해 지난 경기(취소 제외) 중 '참석'으로 출책한 횟수. 출석률은 가입 후 열린 경기 기준
  n := coalesce(nullif(p_d->>'year','')::int, extract(year from now() at time zone 'Asia/Shanghai')::int);
  return (with g as (select id, starts_at from matches where not coalesce(canceled,false) and starts_at < now()
  and extract(year from starts_at at time zone 'Asia/Shanghai') = n),
@@ -424,7 +444,6 @@ begin
  return jsonb_build_object('ok',true);
 
  when 'attend' then
- -- 출책(참석·불참·미정) + 내가 데려오는 게스트(이 경기에만, 인원 제한 없음). 운영진은 마감 후에도 회원 대신 고칠 수 있음(mid)
  if p_d->>'status' not in ('참석','불참','미정') then return _err('잘못된 선택'); end if;
  xid := coalesce(nullif(p_d->>'mid','')::bigint, me.id);
  if xid <> me.id and not staff then return _err('운영진만 대신 고칠 수 있습니다'); end if;
@@ -665,7 +684,6 @@ begin
  delete from notices where id=(p_d->>'id')::bigint;
  return jsonb_build_object('ok',true);
 
- -- ───── 참가 신청 ─────
  when 'notice' then
  return jsonb_build_object('n', (select _nrow(nt, me.id, staff) from notices nt where nt.id=(p_d->>'id')::bigint),
  'my', (select to_jsonb(s) from signups s where s.notice_id=(p_d->>'id')::bigint and s.member_id=me.id));
@@ -733,7 +751,6 @@ begin
  update notices set closed=coalesce((p_d->>'closed')::boolean,true) where id=(p_d->>'id')::bigint and kind='signup';
  return jsonb_build_object('ok',true);
 
- -- ───── 임원 선거 ─────
  when 'electionNew' then
  if me.role <> '회장' then return _err('회장만 선거를 시작할 수 있습니다'); end if;
  if nullif(p_d->>'rec_until','') is null then return _err('추천 마감을 정하세요'); end if;
@@ -757,7 +774,6 @@ begin
  'mine', coalesce((select jsonb_object_agg(x.position, x.candidate_id) from nominations x where x.election_id=e.id and x.member_id=me.id),'{}'::jsonb),
  'mine_reason', (select x.reason from nominations x where x.election_id=e.id and x.member_id=me.id limit 1),
  'mine_named', (select bool_or(x.named) from nominations x where x.election_id=e.id and x.member_id=me.id),
- -- 추천 현황과 추천서: 회장만
  'noms', case when me.role='회장' then coalesce((select jsonb_agg(t) from (
  select x.position, x.candidate_id, m.name, m.photo, count(*) cnt, bool_or(x.member_id = x.candidate_id) self,
  jsonb_agg(jsonb_build_object('reason',x.reason,'by',case when x.named then r.name end,'self',x.member_id=x.candidate_id) order by x.created_at) letters
@@ -805,7 +821,6 @@ begin
  select round into pid from elections e where e.id=xid and _ephase(e)='vote';
  if pid is null then return _err('투표 기간이 아닙니다'); end if;
  if exists(select 1 from voted where election_id=xid and round=pid and member_id=me.id) then return _err('이미 투표했습니다'); end if;
- -- 이번 차수 모든 직책을 골라야 함
  if exists(select 1 from (select distinct position from candidates where election_id=xid and round=pid) c
  where not exists(select 1 from tallies t where t.election_id=xid and t.round=pid and t.position=c.position and t.choice = p_d->'picks'->>c.position))
  then return _err('모든 직책을 골라 주세요'); end if;
@@ -833,7 +848,6 @@ begin
  perform _notify(_ids(null), '🗳 재투표', '동점이라 다시 투표해요', '#/election/'||xid);
  return jsonb_build_object('ok',true);
 
- -- ───── 코치 지정 (감독·회장) ─────
  when 'coachSet' then
  if me.role not in ('감독','회장') then return _err('감독만 코치를 지정할 수 있습니다'); end if;
  xid := (p_d->>'id')::bigint;
@@ -842,7 +856,6 @@ begin
  if coalesce((p_d->>'on')::boolean,false) then perform _notify(array[xid], '역할 변경', '코치로 지정되었습니다', '#/me'); end if;
  return jsonb_build_object('ok',true);
 
- -- ───── 프로필 사진 ─────
  when 'setBirth' then
  if nullif(p_d->>'birth','') is not null and ((p_d->>'birth') !~ '^\d{4}-\d{2}-\d{2}$' or (p_d->>'birth')::date < date '1930-01-01' or (p_d->>'birth')::date > current_date) then
  return _err('생년월일을 다시 확인하세요'); end if;
@@ -895,7 +908,6 @@ begin
  if p_d->>'role' not in ('회장','부회장','총무','감독','코치','회원','게스트') then return _err('잘못된 역할'); end if;
  select role into ns from members where id=xid;
  update members set role=p_d->>'role' where id=xid;
- -- 게스트 기간: 다음 달부터 회비 안 쌓임. 복권(게스트 → 다른 역할)하면 이번 달까지로 마감
  if p_d->>'role' = '게스트' and ns <> '게스트' then
  insert into dues_pause(member_id, from_ym, to_ym, reason, by_name, guest)
  values(xid, to_char((now() at time zone 'Asia/Shanghai') + interval '1 month','YYYY-MM'), '9999-12', '게스트', me.name, true);
@@ -914,7 +926,6 @@ begin
  return jsonb_build_object('ok',true);
 
  when 'leaveUser', 'restoreUser' then
- -- 회원 삭제 = 탈퇴자 명단으로 이동(휴지통). 복귀하면 원래대로
  if not adm then return _err('회장만 할 수 있습니다'); end if;
  xid := (p_d->>'id')::bigint;
  if coalesce((select dev from members where id=xid),false) then return _err('개발자(최고 관리자) 계정은 바꿀 수 없습니다'); end if;
@@ -927,7 +938,6 @@ begin
  return jsonb_build_object('ok',true);
 
  when 'delUser' then
- -- 완전 삭제: 탈퇴자 명단에 있는 사람(또는 가입 신청 거절)만
  if not adm then return _err('회장만 삭제할 수 있습니다'); end if;
  if coalesce((select dev from members where id=(p_d->>'id')::bigint),false) then return _err('개발자(최고 관리자) 계정은 삭제할 수 없습니다'); end if;
  if (p_d->>'id')::bigint = me.id then return _err('본인은 삭제할 수 없습니다'); end if;

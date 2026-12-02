@@ -419,9 +419,12 @@ begin
  return jsonb_build_object('ok',true,'approved',m.approved);
 end $$;
 
-create or replace function login(p_name text, p_pw text) returns jsonb
+-- 로그인: 알림 앱과 사이트(브라우저)는 따로 로그인 유지 (각각 1곳씩만). 같은 종류에서 새로 로그인하면 이전 것은 해제
+alter table sessions add column if not exists kind text default 'web';
+drop function if exists login(text, text);
+create or replace function login(p_name text, p_pw text, p_kind text default 'web') returns jsonb
 language plpgsql security definer set search_path=public, extensions as $$
-declare m members; t uuid;
+declare m members; t uuid; k text := case when p_kind = 'app' then 'app' else 'web' end;
 begin
  select * into m from members where name = trim(coalesce(p_name,''));
  if m.id is null then return _err('이름 또는 비밀번호가 틀립니다'); end if;
@@ -438,12 +441,12 @@ begin
  update members set fail_count = 0, lock_until = null where id = m.id;
  if m.left_at is not null then return _err('탈퇴 처리된 회원입니다. 회장에게 문의하세요'); end if;
  if not m.approved then return _err('회장 승인 대기 중입니다'); end if;
- -- 중복 로그인 방지: 다른 기기의 로그인은 자동 해제
- if exists(select 1 from sessions where member_id = m.id) then
- delete from sessions where member_id = m.id;
- perform _notify(array[m.id], '새 기기에서 로그인됨', '이전 기기는 자동 로그아웃되었습니다. 본인이 아니라면 바로 비밀번호를 바꾸세요', '#/me');
+ -- 중복 로그인 방지: 같은 종류(앱/사이트)의 다른 기기 로그인은 자동 해제
+ if exists(select 1 from sessions where member_id = m.id and coalesce(kind,'web') = k) then
+ delete from sessions where member_id = m.id and coalesce(kind,'web') = k;
+ perform _notify(array[m.id], '새 기기에서 로그인됨', case when k='app' then '다른 휴대폰의 알림 앱' else '다른 브라우저(사이트)' end || '에서 로그인해 이전 기기는 자동 로그아웃되었습니다. 본인이 아니라면 바로 비밀번호를 바꾸세요', '#/me');
  end if;
- insert into sessions(member_id) values(m.id) returning token into t;
+ insert into sessions(member_id, kind) values(m.id, k) returning token into t;
  return jsonb_build_object('token',t);
 end $$;
 

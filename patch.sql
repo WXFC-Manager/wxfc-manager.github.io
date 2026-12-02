@@ -1,4 +1,4 @@
--- 패치: 상대팀 저장·공략 메모·회원 의견 · 구장 기억 · 연간 출석 순위 · (이전 패치 포함) 출책(미리 참석 신청) · 회원별 게스트 · 출책 마감 · 출책 알림(10분마다) · 일정/장소 변경 · 경기 취소 · 구장 위치 자동 지정
+-- 패치: 상대팀 저장·공략 메모·회원 의견(GOOD/BAD) · 구장 기억 · 연간 출석 순위 · (이전 패치 포함) 출책(미리 참석 신청) · 회원별 게스트 · 출책 마감 · 출책 알림(10분마다) · 일정/장소 변경 · 경기 취소 · 구장 위치 자동 지정
 set search_path=public, extensions;
 -- 출책: 회원이 데려오는 게스트(이 경기에만), 경기 취소·일정 변경 안내, 출책 알림 설정과 보낸 기록
 alter table attends add column if not exists guests jsonb default '[]';
@@ -52,14 +52,14 @@ do $cron2$ begin
 exception when others then raise notice '출책 알림 예약 실패 (앱 접속 때 처리로 대신함): %', sqlerrm;
 end $cron2$;
 
--- 상대팀: 이름만 저장 (경기의 opponent 글자와 이름으로 연결) · 감독·코치·회장의 공략 메모 · 회원 의견(아쉬운 점/잘한 점)
+-- 상대팀: 이름만 저장 (경기의 opponent 글자와 이름으로 연결) · 감독·코치·회장의 공략 메모 · 회원 의견(GOOD/BAD)
 create table if not exists opponents(
  id bigint generated always as identity primary key, name text unique not null,
  memo text default '', memo_by text, memo_at timestamptz, created_at timestamptz default now());
 create table if not exists opp_notes(
  id bigint generated always as identity primary key, opp_id bigint references opponents(id) on delete cascade,
  match_id bigint references matches(id) on delete set null, member_id bigint references members(id) on delete cascade,
- kind text default '아쉬운 점', body text, created_at timestamptz default now());
+ kind text default 'BAD', body text, created_at timestamptz default now());
 -- 구장: 한 번 쓴 구장 이름·주소를 기억 (경기를 지워도 남음)
 create table if not exists venues(
  id bigint generated always as identity primary key, name text unique not null, address text default '', updated_at timestamptz default now());
@@ -68,6 +68,8 @@ insert into venues(name, address) select distinct on (trim(venue)) trim(venue), 
  where trim(coalesce(venue,'')) <> '' order by trim(venue), id desc on conflict(name) do nothing;
 alter table opponents enable row level security;
 alter table opp_notes enable row level security;
+update opp_notes set kind = case kind when '잘한 점' then 'GOOD' else 'BAD' end where kind not in ('GOOD','BAD');
+alter table opp_notes alter column kind set default 'BAD';
 insert into opponents(name) select distinct trim(opponent) from matches where trim(coalesce(opponent,'')) <> '' on conflict(name) do nothing;
 
 create or replace function api(p_token text, p_action text, p_d jsonb default '{}') returns jsonb
@@ -273,7 +275,7 @@ begin
  'games', (select count(*) from matches y where y.opponent=o.name and not coalesce(y.canceled,false) and y.starts_at < now()),
  'notes', (select count(*) from opp_notes n where n.opp_id=o.id),
  'mynote', (select count(*) from opp_notes n where n.match_id=x.id and n.member_id=me.id),
- 'last', (select jsonb_build_object('body',n.body,'kind',n.kind) from opp_notes n where n.opp_id=o.id and n.kind='아쉬운 점' order by n.id desc limit 1))
+ 'last', (select jsonb_build_object('body',n.body,'kind',n.kind) from opp_notes n where n.opp_id=o.id and n.kind='BAD' order by n.id desc limit 1))
  from opponents o where o.name=trim(x.opponent)),
  'mine', (select status from attends where match_id=x.id and member_id=me.id),
  'my_guests', coalesce((select guests from attends where match_id=x.id and member_id=me.id),'[]'::jsonb),
@@ -414,7 +416,7 @@ begin
 
  when 'oppNote' then
  if coalesce(trim(p_d->>'body'),'') = '' then return _err('내용을 입력하세요'); end if;
- if coalesce(p_d->>'kind','') not in ('아쉬운 점','잘한 점') then return _err('구분을 고르세요'); end if;
+ if coalesce(p_d->>'kind','') not in ('BAD','GOOD') then return _err('구분을 고르세요'); end if;
  xid := nullif(p_d->>'match_id','')::bigint;
  if xid is not null then
  insert into opponents(name) select trim(opponent) from matches where id=xid and trim(opponent) <> '' on conflict(name) do nothing;

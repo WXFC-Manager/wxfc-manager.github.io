@@ -205,7 +205,7 @@ begin
  'games', (select count(*) from matches y where y.opponent=o.name and not coalesce(y.canceled,false) and y.starts_at < now()),
  'notes', (select count(*) from opp_notes n where n.opp_id=o.id),
  'mynote', (select count(*) from opp_notes n where n.match_id=x.id and n.member_id=me.id),
- 'last', (select jsonb_build_object('body',n.body,'kind',n.kind) from opp_notes n where n.opp_id=o.id and n.kind='아쉬운 점' order by n.id desc limit 1))
+ 'last', (select jsonb_build_object('body',n.body,'kind',n.kind) from opp_notes n where n.opp_id=o.id and n.kind='BAD' order by n.id desc limit 1))
  from opponents o where o.name=trim(x.opponent)),
  'mine', (select status from attends where match_id=x.id and member_id=me.id),
  'my_guests', coalesce((select guests from attends where match_id=x.id and member_id=me.id),'[]'::jsonb),
@@ -346,7 +346,7 @@ begin
 
  when 'oppNote' then
  if coalesce(trim(p_d->>'body'),'') = '' then return _err('내용을 입력하세요'); end if;
- if coalesce(p_d->>'kind','') not in ('아쉬운 점','잘한 점') then return _err('구분을 고르세요'); end if;
+ if coalesce(p_d->>'kind','') not in ('BAD','GOOD') then return _err('구분을 고르세요'); end if;
  xid := nullif(p_d->>'match_id','')::bigint;
  if xid is not null then
  insert into opponents(name) select trim(opponent) from matches where id=xid and trim(opponent) <> '' on conflict(name) do nothing;

@@ -1,48 +1,58 @@
--- 패치: 등번호·상하의 사이즈(가입·내정보) + 유니폼 사이즈 조사
+-- 패치: 출책(미리 참석 신청) · 회원별 게스트 · 출책 마감 · 출책 알림(10분마다) · 일정/장소 변경 · 경기 취소
 set search_path=public, extensions;
-alter table notices add column if not exists survey text;
-alter table signups add column if not exists size text;
-alter table signups add column if not exists size_bot text;
-alter table signups add column if not exists back_no text;
-alter table members add column if not exists size_bot text;  -- 유니폼 하의 사이즈
+-- 출책: 회원이 데려오는 게스트(이 경기에만), 경기 취소·일정 변경 안내, 출책 알림 설정과 보낸 기록
+alter table attends add column if not exists guests jsonb default '[]';
+alter table matches add column if not exists canceled boolean default false;
+alter table matches add column if not exists change_note text;
+alter table matches add column if not exists changed_at timestamptz;
+alter table matches add column if not exists rsvp_notify jsonb default '{"reg":true,"pre":true,"sum":true,"am":true}';
+alter table matches add column if not exists rsvp_sent jsonb default '{}';
 
--- 유니폼 사이즈 목록
-create or replace function _size_ok(z text) returns boolean language sql immutable as $$ select z in ('S','M','L','XL','2XL','3XL','4XL') $$;
--- 가입 화면: 등번호가 이미 쓰이는지만 알려 줌 (이름은 알려 주지 않음)
-create or replace function back_taken(p_no text) returns boolean language sql stable security definer set search_path=public as $$
- select exists(select 1 from members where back_no = nullif(trim(p_no),'') and approved and left_at is null and not coalesce(dev,false)) $$;
-revoke all on function back_taken(text) from public;
-grant execute on function back_taken(text) to anon, authenticated;
-
-drop function if exists register(text,text,text);
-drop function if exists register(text,text,text,text);
-create or replace function register(p_name text, p_pw text, p_photo text default null, p_birth text default null,
- p_back text default null, p_size text default null, p_size_bot text default null) returns jsonb
-language plpgsql security definer set search_path=public, extensions as $$
-declare n int; m members; b date;
+-- 출책 알림 (10분마다): 마감 하루 전·3시간 전 미응답자 · 마감 후 운영진 요약 · 경기 당일 아침 참석자 안내
+create or replace function _rsvp_tick() returns void language plpgsql security definer set search_path=public as $$
+declare x matches; dl timestamptz; nf jsonb; sent jsonb; ids bigint[]; y int; g int; nn int; mm int; tl text;
 begin
- p_name := trim(coalesce(p_name,''));
- if nullif(p_birth,'') is not null then
- if p_birth !~ '^\d{4}-\d{2}-\d{2}$' then return _err('생년월일을 다시 확인하세요'); end if;
- b := p_birth::date;
- if b < date '1930-01-01' or b > current_date then return _err('생년월일을 다시 확인하세요'); end if;
+ for x in select * from matches where not coalesce(canceled,false) and starts_at > now() - interval '1 hour' and starts_at < now() + interval '15 days' loop
+ dl := coalesce(x.deadline, x.starts_at); nf := coalesce(x.rsvp_notify, '{}'); sent := coalesce(x.rsvp_sent, '{}');
+ tl := x.title || coalesce(nullif(' vs ' || x.opponent, ' vs '), '') || ' · ' || to_char(x.starts_at at time zone 'Asia/Shanghai', 'MM/DD HH24:MI');
+ select coalesce(array_agg(m.id),'{}') into ids from members m where m.approved and m.left_at is null and not coalesce(m.dev,false)
+ and not exists(select 1 from attends a where a.match_id=x.id and a.member_id=m.id);
+ if coalesce((nf->>'pre')::boolean,true) and now() < dl then
+ if not sent ? 'd1' and now() >= dl - interval '24 hours' and x.created_at < dl - interval '24 hours' then
+ perform _notify(ids, '출책 마감까지 하루 남았어요', tl || ' · 마감 ' || to_char(dl at time zone 'Asia/Shanghai', 'MM/DD HH24:MI'), '#/match/'||x.id);
+ sent := sent || '{"d1":true}';
  end if;
- if not _photo_ok(nullif(p_photo,'')) then p_photo := null; end if;
- if p_name = '' or length(coalesce(p_pw,'')) < 4 then return _err('이름과 비밀번호(4자 이상)를 입력하세요'); end if;
- if exists(select 1 from members where name = p_name) then return _err('이미 등록된 이름입니다'); end if;
- select count(*) into n from members;
- if nullif(p_back,'') is not null and p_back !~ '^\d{1,3}$' then return _err('등번호는 숫자 3자리까지'); end if;
- if nullif(p_size,'') is not null and not _size_ok(p_size) or nullif(p_size_bot,'') is not null and not _size_ok(p_size_bot) then return _err('사이즈를 다시 고르세요'); end if;
- insert into members(name,pw,role,approved,photo,birth,back_no,size,size_bot)
- values(p_name, crypt(p_pw, gen_salt('bf')), case when n=0 then '회장' else '회원' end, n=0, nullif(p_photo,''), b,
- nullif(p_back,''), nullif(p_size,''), coalesce(nullif(p_size_bot,''), nullif(p_size,''))) returning * into m;
- if n > 0 then perform _notify(_ids(array['회장']), '가입 신청', m.name||'님이 가입을 신청했습니다', '#/me'); end if;
- return jsonb_build_object('ok',true,'approved',m.approved);
+ if not sent ? 'h3' and now() >= dl - interval '3 hours' and x.created_at < dl - interval '3 hours' then
+ perform _notify(ids, '출책 마감 3시간 전이에요', tl, '#/match/'||x.id); sent := sent || '{"h3":true}';
+ end if;
+ end if;
+ if coalesce((nf->>'sum')::boolean,true) and not sent ? 'sum' and now() >= dl then
+ select count(*) filter (where status='참석'), coalesce(sum(jsonb_array_length(coalesce(guests,'[]'))) filter (where status='참석'),0),
+ count(*) filter (where status='불참'), count(*) filter (where status='미정') into y, g, nn, mm from attends where match_id=x.id;
+ perform _notify(_ids(array['회장','부회장','총무','감독','코치']), '출책 마감 요약',
+ tl || ' · 참석 ' || y || ' · 게스트 ' || g || ' · 불참 ' || nn || ' · 미정 ' || mm || ' · 미응답 ' || cardinality(ids), '#/match/'||x.id);
+ sent := sent || '{"sum":true}';
+ end if;
+ if coalesce((nf->>'am')::boolean,true) and not sent ? 'am' and now() < x.starts_at
+ and (now() at time zone 'Asia/Shanghai')::date = (x.starts_at at time zone 'Asia/Shanghai')::date and extract(hour from now() at time zone 'Asia/Shanghai') >= 7 then
+ perform _notify(array(select member_id from attends where match_id=x.id and status='참석'), '오늘 경기예요',
+ to_char(x.starts_at at time zone 'Asia/Shanghai', 'HH24:MI') || ' · ' || coalesce(nullif(x.venue,''), '구장 미정') || ' · ' || x.title, '#/match/'||x.id);
+ sent := sent || '{"am":true}';
+ end if;
+ if sent is distinct from coalesce(x.rsvp_sent, '{}') then update matches set rsvp_sent = sent where id = x.id; end if;
+ end loop;
+exception when others then null;  -- 알림에 문제가 생겨도 사이트 사용은 막지 않음
 end $$;
+revoke all on function _rsvp_tick() from public, anon, authenticated;
+do $cron2$ begin
+ create extension if not exists pg_cron with schema pg_catalog;
+ perform cron.schedule('wxfc-rsvp', '*/10 * * * *', 'select public._rsvp_tick()');
+exception when others then raise notice '출책 알림 예약 실패 (앱 접속 때 처리로 대신함): %', sqlerrm;
+end $cron2$;
 
 create or replace function api(p_token text, p_action text, p_d jsonb default '{}') returns jsonb
 language plpgsql security definer set search_path=public, extensions as $$
-declare me members; adm boolean; p pays; mt meets; ok boolean; n int; xid bigint; ns text; staff boolean; vadm boolean; pid bigint; amt numeric; ids bigint[];
+declare me members; x2 matches; adm boolean; p pays; mt meets; ok boolean; n int; xid bigint; ns text; staff boolean; vadm boolean; pid bigint; amt numeric; ids bigint[];
 begin
  select m.* into me from sessions s join members m on m.id = s.member_id
  where s.token::text = p_token and m.approved and s.created_at > now() - interval '180 days';  -- 로그인 유효기간 180일
@@ -53,6 +63,11 @@ begin
  p_d := coalesce(p_d,'{}');
  perform _elect_apply();
  perform _dues_daily();
+ -- 출책 알림: 10분 예약 실행이 없을 때를 대비해 접속 때도 (5분에 한 번만)
+ if not exists(select 1 from config where k='rsvp_tick' and (v->>'at')::timestamptz > now() - interval '5 minutes') then
+ insert into config values('rsvp_tick', jsonb_build_object('at', now())) on conflict(k) do update set v=excluded.v;
+ perform _rsvp_tick();
+ end if;
  if me.role = '게스트' and p_action in ('vote','nominate','electionVote','electionRevote','paySave','pollSave','meetSave','reqSave') then
  return _err('게스트는 이용할 수 없습니다 (회원 자격 복권 후 이용 가능)'); end if;
 
@@ -219,9 +234,10 @@ begin
 
  when 'matches' then
  return jsonb_build_object('list', coalesce((select jsonb_agg(t) from (
- select x.id, x.title, x.opponent, x.starts_at, x.venue, x.format, x.need,
+ select x.id, x.title, x.opponent, x.starts_at, x.venue, x.format, x.need, coalesce(x.canceled,false) canceled, x.changed_at,
  x.starts_at < now() - interval '3 hours' past,
  (select count(*) from attends a where a.match_id=x.id and a.status='참석') yes,
+ (select coalesce(sum(jsonb_array_length(coalesce(a.guests,'[]'))),0) from attends a where a.match_id=x.id and a.status='참석') gy,
  (select status from attends a where a.match_id=x.id and a.member_id=me.id) mine
  from matches x order by (x.starts_at < now() - interval '3 hours'), 
  case when x.starts_at >= now() - interval '3 hours' then x.starts_at end asc, x.starts_at desc limit 200) t),'[]'::jsonb),
@@ -230,10 +246,11 @@ begin
 
  when 'match' then
  return (select jsonb_build_object(
- 'm', to_jsonb(x) || jsonb_build_object('open', now() < coalesce(x.deadline, x.starts_at)),
- 'att', coalesce((select jsonb_agg(jsonb_build_object('name',a.member_name,'status',a.status) order by a.at)
- from attends a where a.match_id=x.id),'[]'::jsonb),
+ 'm', to_jsonb(x) || jsonb_build_object('open', now() < coalesce(x.deadline, x.starts_at) and not coalesce(x.canceled,false)),
+ 'att', coalesce((select jsonb_agg(jsonb_build_object('id',a.member_id,'name',a.member_name,'status',a.status,'guests',coalesce(a.guests,'[]'),'photo',m.photo) order by a.at)
+ from attends a left join members m on m.id=a.member_id where a.match_id=x.id),'[]'::jsonb),
  'mine', (select status from attends where match_id=x.id and member_id=me.id),
+ 'my_guests', coalesce((select guests from attends where match_id=x.id and member_id=me.id),'[]'::jsonb),
  'missing', coalesce((select jsonb_agg(m.name order by m.id) from members m where m.approved and not coalesce(m.dev,false) and m.left_at is null
  and not exists(select 1 from attends a where a.match_id=x.id and a.member_id=m.id)),'[]'::jsonb))
  from matches x where x.id=(p_d->>'id')::bigint);
@@ -242,18 +259,38 @@ begin
  if not staff then return _err('운영진만 경기를 등록할 수 있습니다'); end if;
  if coalesce(trim(p_d->>'title'),'')='' or coalesce(p_d->>'starts_at','')='' then return _err('경기 이름과 날짜·시간을 입력하세요'); end if;
  xid := nullif(p_d->>'id','')::bigint;
+ if p_d ? 'rsvp_notify' and jsonb_typeof(p_d->'rsvp_notify') is distinct from 'object' then return _err('알림 설정 형식 오류'); end if;
  if xid is null then
- insert into matches(title,opponent,starts_at,venue,address,map_url,format,need,memo,deadline,by_id,by_name)
+ insert into matches(title,opponent,starts_at,venue,address,map_url,format,need,memo,deadline,by_id,by_name,rsvp_notify)
  values(trim(p_d->>'title'), coalesce(p_d->>'opponent',''), (p_d->>'starts_at')::timestamptz, coalesce(p_d->>'venue',''),
  coalesce(p_d->>'address',''), coalesce(p_d->>'map_url',''), coalesce(p_d->>'format','11인제'), coalesce(nullif(p_d->>'need','')::int,11),
- coalesce(p_d->>'memo',''), nullif(p_d->>'deadline','')::timestamptz, me.id, me.name) returning id into xid;
- perform _notify(_ids(null), '경기 일정 등록', trim(p_d->>'title'), '#/match/'||xid);
+ coalesce(p_d->>'memo',''), nullif(p_d->>'deadline','')::timestamptz, me.id, me.name,
+ coalesce(p_d->'rsvp_notify', '{"reg":true,"pre":true,"sum":true,"am":true}')) returning id into xid;
+ if coalesce((p_d->'rsvp_notify'->>'reg')::boolean, true) then
+ perform _notify(_ids(null), '출책해 주세요', (select title||coalesce(nullif(' vs '||opponent,' vs '),'')||' · '||to_char(starts_at at time zone 'Asia/Shanghai','MM/DD HH24:MI')
+ ||' · 마감 '||to_char(coalesce(deadline,starts_at) at time zone 'Asia/Shanghai','MM/DD HH24:MI') from matches where id=xid), '#/match/'||xid);
+ end if;
  else
+ select * into x2 from matches where id=xid;
+ if x2.id is null then return _err('없는 경기입니다'); end if;
  update matches set title=trim(p_d->>'title'), opponent=coalesce(p_d->>'opponent',''), starts_at=(p_d->>'starts_at')::timestamptz,
  venue=coalesce(p_d->>'venue',''), address=coalesce(p_d->>'address',''), map_url=coalesce(p_d->>'map_url',''),
  format=coalesce(p_d->>'format','11인제'), need=coalesce(nullif(p_d->>'need','')::int,11), memo=coalesce(p_d->>'memo',''),
- deadline=nullif(p_d->>'deadline','')::timestamptz where id=xid;
- perform _notify(array(select member_id from attends where match_id=xid), '경기 정보 변경', trim(p_d->>'title'), '#/match/'||xid);
+ deadline=nullif(p_d->>'deadline','')::timestamptz, rsvp_notify=coalesce(p_d->'rsvp_notify', rsvp_notify),
+ rsvp_sent = case when nullif(p_d->>'deadline','')::timestamptz is distinct from x2.deadline or (p_d->>'starts_at')::timestamptz <> x2.starts_at then '{}'::jsonb else rsvp_sent end
+ where id=xid;
+ -- 일정·장소·형식이 바뀌면 안내문을 남기고 전체에 알림. '출책 다시 받기'면 기존 출책을 지움
+ ns := concat_ws(' · ',
+ case when (p_d->>'starts_at')::timestamptz <> x2.starts_at then '시간 '||to_char(x2.starts_at at time zone 'Asia/Shanghai','MM/DD HH24:MI')||' → '||to_char((p_d->>'starts_at')::timestamptz at time zone 'Asia/Shanghai','MM/DD HH24:MI') end,
+ case when coalesce(p_d->>'venue','') <> coalesce(x2.venue,'') then '구장 '||coalesce(nullif(x2.venue,''),'미정')||' → '||coalesce(nullif(p_d->>'venue',''),'미정') end,
+ case when coalesce(p_d->>'format','') <> coalesce(x2.format,'') then x2.format||' → '||(p_d->>'format') end);
+ if ns <> '' then
+ if coalesce((p_d->>'reset')::boolean,false) then delete from attends where match_id=xid; end if;
+ update matches set change_note = ns || coalesce(' · 사유: '||nullif(trim(p_d->>'reason'),''), '') || case when coalesce((p_d->>'reset')::boolean,false) then ' · 다시 출책해 주세요' else '' end,
+ changed_at = now() where id=xid;
+ perform _notify(_ids(null), case when coalesce((p_d->>'reset')::boolean,false) then '일정 변경 · 다시 출책해 주세요' else '경기 일정 변경' end,
+ trim(p_d->>'title')||' · '||ns||coalesce(' · '||nullif(trim(p_d->>'reason'),''), ''), '#/match/'||xid);
+ end if;
  end if;
  perform _vlink();  -- 경기를 나중에 등록해도 이미 올라온 영상이 붙도록
  return jsonb_build_object('id', xid);
@@ -296,17 +333,44 @@ begin
  on conflict(k) do update set v=excluded.v;
  return jsonb_build_object('ok',true);
 
+ when 'matchCancel' then
+ if not staff then return _err('운영진만 취소할 수 있습니다'); end if;
+ update matches set canceled = coalesce((p_d->>'canceled')::boolean, true),
+ change_note = case when coalesce((p_d->>'canceled')::boolean, true) then '경기 취소'||coalesce(' · 사유: '||nullif(trim(p_d->>'reason'),''),'') else '경기 재개' end, changed_at = now()
+ where id=(p_d->>'id')::bigint returning title into ns;
+ if ns is null then return _err('없는 경기입니다'); end if;
+ perform _notify(_ids(null), case when coalesce((p_d->>'canceled')::boolean, true) then '경기가 취소되었어요' else '취소했던 경기를 다시 진행해요' end,
+ ns||coalesce(' · '||nullif(trim(p_d->>'reason'),''), ''), '#/match/'||(p_d->>'id'));
+ return jsonb_build_object('ok',true);
+
+ when 'rsvpRemind' then
+ if not staff then return _err('운영진만 알림을 보낼 수 있습니다'); end if;
+ select array_agg(m.id) into ids from members m where m.approved and m.left_at is null and not coalesce(m.dev,false)
+ and not exists(select 1 from attends a where a.match_id=(p_d->>'id')::bigint and a.member_id=m.id);
+ perform _notify(coalesce(ids,'{}'), '아직 출책하지 않았어요', (select title||' · '||to_char(starts_at at time zone 'Asia/Shanghai','MM/DD HH24:MI') from matches where id=(p_d->>'id')::bigint), '#/match/'||(p_d->>'id'));
+ return jsonb_build_object('ok',true,'n',coalesce(cardinality(ids),0));
+
  when 'matchDel' then
  if not staff then return _err('운영진만 삭제할 수 있습니다'); end if;
  delete from matches where id=(p_d->>'id')::bigint;
  return jsonb_build_object('ok',true);
 
  when 'attend' then
+ -- 출책(참석·불참·미정) + 내가 데려오는 게스트(이 경기에만, 인원 제한 없음). 운영진은 마감 후에도 회원 대신 고칠 수 있음(mid)
  if p_d->>'status' not in ('참석','불참','미정') then return _err('잘못된 선택'); end if;
- if not exists(select 1 from matches where id=(p_d->>'id')::bigint and now() < coalesce(deadline, starts_at))
- then return _err('출석 체크가 마감되었습니다'); end if;
- insert into attends(match_id,member_id,member_name,status) values((p_d->>'id')::bigint, me.id, me.name, p_d->>'status')
- on conflict(match_id,member_id) do update set status=excluded.status, member_name=excluded.member_name, at=now();
+ xid := coalesce(nullif(p_d->>'mid','')::bigint, me.id);
+ if xid <> me.id and not staff then return _err('운영진만 대신 고칠 수 있습니다'); end if;
+ if exists(select 1 from matches where id=(p_d->>'id')::bigint and coalesce(canceled,false)) then return _err('취소된 경기입니다'); end if;
+ if xid = me.id and not exists(select 1 from matches where id=(p_d->>'id')::bigint and now() < coalesce(deadline, starts_at))
+ then return _err('출책이 마감되었습니다 (운영진에게 말씀해 주세요)'); end if;
+ if p_d ? 'guests' and (jsonb_typeof(p_d->'guests') <> 'array' or jsonb_array_length(p_d->'guests') > 30
+ or exists(select 1 from jsonb_array_elements(p_d->'guests') g where jsonb_typeof(g) <> 'string' or length(trim(g#>>'{}')) not between 1 and 20))
+ then return _err('게스트 이름을 확인하세요'); end if;
+ insert into attends(match_id,member_id,member_name,status,guests)
+ values((p_d->>'id')::bigint, xid, (select name from members where id=xid), p_d->>'status',
+ case when p_d->>'status'='참석' then coalesce(p_d->'guests','[]'::jsonb) else '[]'::jsonb end)
+ on conflict(match_id,member_id) do update set status=excluded.status, member_name=excluded.member_name, at=now(),
+ guests = case when excluded.status='참석' then (case when p_d ? 'guests' then excluded.guests else coalesce(attends.guests,'[]') end) else '[]'::jsonb end;
  return jsonb_build_object('ok',true);
 
  when 'report' then
@@ -832,5 +896,5 @@ begin
  else return _err('알 수 없는 요청');
  end case;
 end $$;
-grant execute on function register(text,text,text,text,text,text,text), api(text,text,jsonb) to anon, authenticated;
-select '설치 완료' as result;
+grant execute on function api(text,text,jsonb) to anon, authenticated;
+select '설치 완료' || case when exists(select 1 from pg_extension where extname='pg_cron') then ' · 출책 알림 10분마다 자동 실행 예약됨' else ' · 자동 실행 예약 안 됨(접속 때 처리)' end as result;

@@ -122,6 +122,13 @@ create table if not exists matches(
 create table if not exists attends(
  match_id bigint references matches(id) on delete cascade, member_id bigint references members(id) on delete cascade,
  member_name text, status text, at timestamptz default now(), primary key(match_id, member_id));
+-- 출책: 회원이 데려오는 게스트(이 경기에만), 경기 취소·일정 변경 안내, 출책 알림 설정과 보낸 기록
+alter table attends add column if not exists guests jsonb default '[]';
+alter table matches add column if not exists canceled boolean default false;
+alter table matches add column if not exists change_note text;
+alter table matches add column if not exists changed_at timestamptz;
+alter table matches add column if not exists rsvp_notify jsonb default '{"reg":true,"pre":true,"sum":true,"am":true}';
+alter table matches add column if not exists rsvp_sent jsonb default '{}';
 create table if not exists videos(
  id bigint generated always as identity primary key,
  doc_code text unique not null, sign text, link text, shot_at timestamptz, duration text default '', title text default '',
@@ -251,6 +258,48 @@ begin
  return '최고 관리자 계정 준비 완료: 아이디 root';
 end $$;
 revoke all on function set_root(text) from public, anon, authenticated;
+
+-- 출책 알림 (10분마다): 마감 하루 전·3시간 전 미응답자 · 마감 후 운영진 요약 · 경기 당일 아침 참석자 안내
+create or replace function _rsvp_tick() returns void language plpgsql security definer set search_path=public as $$
+declare x matches; dl timestamptz; nf jsonb; sent jsonb; ids bigint[]; y int; g int; nn int; mm int; tl text;
+begin
+ for x in select * from matches where not coalesce(canceled,false) and starts_at > now() - interval '1 hour' and starts_at < now() + interval '15 days' loop
+ dl := coalesce(x.deadline, x.starts_at); nf := coalesce(x.rsvp_notify, '{}'); sent := coalesce(x.rsvp_sent, '{}');
+ tl := x.title || coalesce(nullif(' vs ' || x.opponent, ' vs '), '') || ' · ' || to_char(x.starts_at at time zone 'Asia/Shanghai', 'MM/DD HH24:MI');
+ select coalesce(array_agg(m.id),'{}') into ids from members m where m.approved and m.left_at is null and not coalesce(m.dev,false)
+ and not exists(select 1 from attends a where a.match_id=x.id and a.member_id=m.id);
+ if coalesce((nf->>'pre')::boolean,true) and now() < dl then
+ if not sent ? 'd1' and now() >= dl - interval '24 hours' and x.created_at < dl - interval '24 hours' then
+ perform _notify(ids, '출책 마감까지 하루 남았어요', tl || ' · 마감 ' || to_char(dl at time zone 'Asia/Shanghai', 'MM/DD HH24:MI'), '#/match/'||x.id);
+ sent := sent || '{"d1":true}';
+ end if;
+ if not sent ? 'h3' and now() >= dl - interval '3 hours' and x.created_at < dl - interval '3 hours' then
+ perform _notify(ids, '출책 마감 3시간 전이에요', tl, '#/match/'||x.id); sent := sent || '{"h3":true}';
+ end if;
+ end if;
+ if coalesce((nf->>'sum')::boolean,true) and not sent ? 'sum' and now() >= dl then
+ select count(*) filter (where status='참석'), coalesce(sum(jsonb_array_length(coalesce(guests,'[]'))) filter (where status='참석'),0),
+ count(*) filter (where status='불참'), count(*) filter (where status='미정') into y, g, nn, mm from attends where match_id=x.id;
+ perform _notify(_ids(array['회장','부회장','총무','감독','코치']), '출책 마감 요약',
+ tl || ' · 참석 ' || y || ' · 게스트 ' || g || ' · 불참 ' || nn || ' · 미정 ' || mm || ' · 미응답 ' || cardinality(ids), '#/match/'||x.id);
+ sent := sent || '{"sum":true}';
+ end if;
+ if coalesce((nf->>'am')::boolean,true) and not sent ? 'am' and now() < x.starts_at
+ and (now() at time zone 'Asia/Shanghai')::date = (x.starts_at at time zone 'Asia/Shanghai')::date and extract(hour from now() at time zone 'Asia/Shanghai') >= 7 then
+ perform _notify(array(select member_id from attends where match_id=x.id and status='참석'), '오늘 경기예요',
+ to_char(x.starts_at at time zone 'Asia/Shanghai', 'HH24:MI') || ' · ' || coalesce(nullif(x.venue,''), '구장 미정') || ' · ' || x.title, '#/match/'||x.id);
+ sent := sent || '{"am":true}';
+ end if;
+ if sent is distinct from coalesce(x.rsvp_sent, '{}') then update matches set rsvp_sent = sent where id = x.id; end if;
+ end loop;
+exception when others then null;  -- 알림에 문제가 생겨도 사이트 사용은 막지 않음
+end $$;
+revoke all on function _rsvp_tick() from public, anon, authenticated;
+do $cron2$ begin
+ create extension if not exists pg_cron with schema pg_catalog;
+ perform cron.schedule('wxfc-rsvp', '*/10 * * * *', 'select public._rsvp_tick()');
+exception when others then raise notice '출책 알림 예약 실패 (앱 접속 때 처리로 대신함): %', sqlerrm;
+end $cron2$;
 
 -- 매일 09:05(중국 시간) 자동 실행 — 아무도 앱을 안 열어도 미납 알림·자동 강등이 정해진 시간에 처리됨 (Supabase pg_cron)
 do $cron$ begin

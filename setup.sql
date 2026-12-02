@@ -122,6 +122,23 @@ create table if not exists matches(
 create table if not exists attends(
  match_id bigint references matches(id) on delete cascade, member_id bigint references members(id) on delete cascade,
  member_name text, status text, at timestamptz default now(), primary key(match_id, member_id));
+-- 상대팀: 이름만 저장 (경기의 opponent 글자와 이름으로 연결) · 감독·코치·회장의 공략 메모 · 회원 의견(아쉬운 점/잘한 점)
+create table if not exists opponents(
+ id bigint generated always as identity primary key, name text unique not null,
+ memo text default '', memo_by text, memo_at timestamptz, created_at timestamptz default now());
+create table if not exists opp_notes(
+ id bigint generated always as identity primary key, opp_id bigint references opponents(id) on delete cascade,
+ match_id bigint references matches(id) on delete set null, member_id bigint references members(id) on delete cascade,
+ kind text default '아쉬운 점', body text, created_at timestamptz default now());
+-- 구장: 한 번 쓴 구장 이름·주소를 기억 (경기를 지워도 남음)
+create table if not exists venues(
+ id bigint generated always as identity primary key, name text unique not null, address text default '', updated_at timestamptz default now());
+alter table venues enable row level security;
+insert into venues(name, address) select distinct on (trim(venue)) trim(venue), coalesce(address,'') from matches
+ where trim(coalesce(venue,'')) <> '' order by trim(venue), id desc on conflict(name) do nothing;
+alter table opponents enable row level security;
+alter table opp_notes enable row level security;
+insert into opponents(name) select distinct trim(opponent) from matches where trim(coalesce(opponent,'')) <> '' on conflict(name) do nothing;
 -- 출책: 회원이 데려오는 게스트(이 경기에만), 경기 취소·일정 변경 안내, 출책 알림 설정과 보낸 기록
 alter table attends add column if not exists guests jsonb default '[]';
 alter table matches add column if not exists canceled boolean default false;

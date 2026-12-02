@@ -193,14 +193,20 @@ begin
  (select status from attends a where a.match_id=x.id and a.member_id=me.id) mine
  from matches x order by (x.starts_at < now() - interval '3 hours'), 
  case when x.starts_at >= now() - interval '3 hours' then x.starts_at end asc, x.starts_at desc limit 200) t),'[]'::jsonb),
- 'venues', coalesce((select jsonb_agg(t) from (select distinct on (venue) venue, address, map_url, lat, lng from matches
- where venue <> '' order by venue, id desc) t),'[]'::jsonb));
+ 'venues', coalesce((select jsonb_agg(jsonb_build_object('id',v.id,'venue',v.name,'address',v.address,'map_url','') order by v.updated_at desc) from venues v),'[]'::jsonb),
+ 'opps', coalesce((select jsonb_agg(name order by name) from opponents),'[]'::jsonb));
 
  when 'match' then
  return (select jsonb_build_object(
  'm', to_jsonb(x) || jsonb_build_object('open', now() < coalesce(x.deadline, x.starts_at) and not coalesce(x.canceled,false)),
  'att', coalesce((select jsonb_agg(jsonb_build_object('id',a.member_id,'name',a.member_name,'status',a.status,'guests',coalesce(a.guests,'[]'),'photo',m.photo) order by a.at)
  from attends a left join members m on m.id=a.member_id where a.match_id=x.id),'[]'::jsonb),
+ 'opp', (select jsonb_build_object('id',o.id,'memo',o.memo,'memo_by',o.memo_by,'memo_at',o.memo_at,
+ 'games', (select count(*) from matches y where y.opponent=o.name and not coalesce(y.canceled,false) and y.starts_at < now()),
+ 'notes', (select count(*) from opp_notes n where n.opp_id=o.id),
+ 'mynote', (select count(*) from opp_notes n where n.match_id=x.id and n.member_id=me.id),
+ 'last', (select jsonb_build_object('body',n.body,'kind',n.kind) from opp_notes n where n.opp_id=o.id and n.kind='아쉬운 점' order by n.id desc limit 1))
+ from opponents o where o.name=trim(x.opponent)),
  'mine', (select status from attends where match_id=x.id and member_id=me.id),
  'my_guests', coalesce((select guests from attends where match_id=x.id and member_id=me.id),'[]'::jsonb),
  'missing', coalesce((select jsonb_agg(m.name order by m.id) from members m where m.approved and not coalesce(m.dev,false) and m.left_at is null
@@ -213,9 +219,12 @@ begin
  xid := nullif(p_d->>'id','')::bigint;
  if nullif(p_d->>'lat','') is not null and ((p_d->>'lat')::float8 not between -90 and 90 or (p_d->>'lng')::float8 not between -180 and 180) then return _err('위치가 올바르지 않습니다'); end if;
  if p_d ? 'rsvp_notify' and jsonb_typeof(p_d->'rsvp_notify') is distinct from 'object' then return _err('알림 설정 형식 오류'); end if;
+ if trim(coalesce(p_d->>'venue','')) <> '' then insert into venues(name, address) values(left(trim(p_d->>'venue'),60), left(trim(coalesce(p_d->>'address','')),120))
+ on conflict(name) do update set address=coalesce(nullif(excluded.address,''), venues.address), updated_at=now(); end if;
+ if trim(coalesce(p_d->>'opponent','')) <> '' then insert into opponents(name) values(left(trim(p_d->>'opponent'),40)) on conflict(name) do nothing; end if;
  if xid is null then
  insert into matches(title,opponent,starts_at,venue,address,map_url,format,need,memo,deadline,by_id,by_name,rsvp_notify,lat,lng)
- values(trim(p_d->>'title'), coalesce(p_d->>'opponent',''), (p_d->>'starts_at')::timestamptz, coalesce(p_d->>'venue',''),
+ values(trim(p_d->>'title'), left(trim(coalesce(p_d->>'opponent','')),40), (p_d->>'starts_at')::timestamptz, coalesce(p_d->>'venue',''),
  coalesce(p_d->>'address',''), coalesce(p_d->>'map_url',''), coalesce(p_d->>'format','11인제'), coalesce(nullif(p_d->>'need','')::int,11),
  coalesce(p_d->>'memo',''), nullif(p_d->>'deadline','')::timestamptz, me.id, me.name,
  coalesce(p_d->'rsvp_notify', '{"reg":true,"pre":true,"sum":true,"am":true}'), nullif(p_d->>'lat','')::float8, nullif(p_d->>'lng','')::float8) returning id into xid;
@@ -226,7 +235,7 @@ begin
  else
  select * into x2 from matches where id=xid;
  if x2.id is null then return _err('없는 경기입니다'); end if;
- update matches set title=trim(p_d->>'title'), opponent=coalesce(p_d->>'opponent',''), starts_at=(p_d->>'starts_at')::timestamptz,
+ update matches set title=trim(p_d->>'title'), opponent=left(trim(coalesce(p_d->>'opponent','')),40), starts_at=(p_d->>'starts_at')::timestamptz,
  venue=coalesce(p_d->>'venue',''), address=coalesce(p_d->>'address',''), map_url=coalesce(p_d->>'map_url',''),
  format=coalesce(p_d->>'format','11인제'), need=coalesce(nullif(p_d->>'need','')::int,11), memo=coalesce(p_d->>'memo',''),
  deadline=nullif(p_d->>'deadline','')::timestamptz, rsvp_notify=coalesce(p_d->'rsvp_notify', rsvp_notify),
@@ -295,6 +304,68 @@ begin
  if ns is null then return _err('없는 경기입니다'); end if;
  perform _notify(_ids(null), case when coalesce((p_d->>'canceled')::boolean, true) then '경기가 취소되었어요' else '취소했던 경기를 다시 진행해요' end,
  ns||coalesce(' · '||nullif(trim(p_d->>'reason'),''), ''), '#/match/'||(p_d->>'id'));
+ return jsonb_build_object('ok',true);
+
+ when 'opps' then
+ return coalesce((select jsonb_agg(t order by t.last desc nulls last, t.name) from (select o.id, o.name, (o.memo <> '') has_memo,
+ (select count(*) from matches y where y.opponent=o.name and not coalesce(y.canceled,false) and y.starts_at < now()) games,
+ (select max(y.starts_at) from matches y where y.opponent=o.name and not coalesce(y.canceled,false)) last,
+ (select count(*) from opp_notes n where n.opp_id=o.id) notes from opponents o) t),'[]'::jsonb);
+
+ when 'opp' then
+ xid := (p_d->>'id')::bigint;
+ return (select jsonb_build_object('id',o.id,'name',o.name,'memo',o.memo,'memo_by',o.memo_by,'memo_at',o.memo_at,
+ 'can_memo', adm or me.role in ('회장','감독','코치'),
+ 'matches', coalesce((select jsonb_agg(jsonb_build_object('id',y.id,'title',y.title,'starts_at',y.starts_at,'canceled',coalesce(y.canceled,false)) order by y.starts_at desc)
+ from matches y where y.opponent=o.name),'[]'::jsonb),
+ 'notes', coalesce((select jsonb_agg(jsonb_build_object('id',n.id,'kind',n.kind,'body',n.body,'at',n.created_at,'name',m.name,'photo',m.photo,
+ 'match_at',y.starts_at,'mine',n.member_id=me.id,'del',n.member_id=me.id or staff) order by n.id desc)
+ from opp_notes n left join members m on m.id=n.member_id left join matches y on y.id=n.match_id where n.opp_id=o.id),'[]'::jsonb))
+ from opponents o where o.id=xid);
+
+ when 'oppSave' then
+ -- 새 팀 추가·이름 변경: 운영진 / 공략 메모: 감독·코치·회장
+ xid := nullif(p_d->>'id','')::bigint; ns := left(trim(coalesce(p_d->>'name','')),40);
+ if p_d ? 'memo' then
+ if not (adm or me.role in ('회장','감독','코치')) then return _err('공략 메모는 감독·코치·회장만 쓸 수 있습니다'); end if;
+ update opponents set memo=left(coalesce(p_d->>'memo',''),2000), memo_by=me.name, memo_at=now() where id=xid;
+ return jsonb_build_object('ok',true,'id',xid);
+ end if;
+ if not staff then return _err('운영진만 상대팀을 바꿀 수 있습니다'); end if;
+ if ns = '' then return _err('팀 이름을 입력하세요'); end if;
+ if exists(select 1 from opponents where name=ns and id is distinct from xid) then return _err('이미 있는 팀 이름입니다'); end if;
+ if xid is null then insert into opponents(name) values(ns) returning id into xid;
+ else update matches set opponent=ns where opponent=(select name from opponents where id=xid);
+ update opponents set name=ns where id=xid; end if;
+ return jsonb_build_object('ok',true,'id',xid);
+
+ when 'oppDel' then
+ if not staff then return _err('운영진만 삭제할 수 있습니다'); end if;
+ delete from opponents where id=(p_d->>'id')::bigint;
+ return jsonb_build_object('ok',true);
+
+ when 'oppNote' then
+ if coalesce(trim(p_d->>'body'),'') = '' then return _err('내용을 입력하세요'); end if;
+ if coalesce(p_d->>'kind','') not in ('아쉬운 점','잘한 점') then return _err('구분을 고르세요'); end if;
+ xid := nullif(p_d->>'match_id','')::bigint;
+ if xid is not null then
+ insert into opponents(name) select trim(opponent) from matches where id=xid and trim(opponent) <> '' on conflict(name) do nothing;
+ insert into opp_notes(opp_id, match_id, member_id, kind, body)
+ select o.id, xid, me.id, p_d->>'kind', left(trim(p_d->>'body'),500) from matches y join opponents o on o.name=trim(y.opponent) where y.id=xid;
+ else
+ insert into opp_notes(opp_id, member_id, kind, body)
+ select o.id, me.id, p_d->>'kind', left(trim(p_d->>'body'),500) from opponents o where o.id=(p_d->>'opp_id')::bigint;
+ end if;
+ if not found then return _err('상대팀을 찾을 수 없습니다'); end if;
+ return jsonb_build_object('ok',true);
+
+ when 'venueDel' then
+ if not staff then return _err('운영진만 삭제할 수 있습니다'); end if;
+ delete from venues where id=(p_d->>'id')::bigint;
+ return jsonb_build_object('ok',true);
+
+ when 'oppNoteDel' then
+ delete from opp_notes where id=(p_d->>'id')::bigint and (member_id=me.id or staff);
  return jsonb_build_object('ok',true);
 
  when 'attendRank' then

@@ -238,7 +238,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WXFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612040930';
+const APPVER = '202612040935';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -763,6 +763,9 @@ async function meetAct(id, act){
 let DYM = null;
 const DL = { 연납:'연납', 면제대상:'면제 대상', 일시중단:'일시중단' }, DT = { 납부:'t-done', 연납:'t-done', 면제:'t-ok', 면제대상:'t-ok', 일시중단:'t-wait', 미납:'t-no' };
 const ymL = s => s ? s.replace('-', '.') : '';
+async function duesActive(on){
+  if(!await ask(on ? '회비 관리를 시작할까요?' : '회비 관리를 중지할까요?', { msg: on ? '이번 달부터 회비를 내지 않은 회원은 미납으로 표시되고, 매일 미납 알림이 갑니다. (자동 강등은 아래 \'회비 미납 자동 관리\'가 켜져 있을 때만)' : '미납 표시·미납 알림·자동 강등이 모두 멈춥니다. 이미 넣은 회비 기록은 그대로 남아요.', ok: on ? '시작' : '중지', danger: !on })) return;
+  await api('duesActive', { on }); toast(on ? '회비 관리를 시작했어요' : '회비 관리를 중지했어요'); duesPage() }
 async function duesMore(id){
   const r = await api('dues', { ym: DYM }), x = r.list.find(v => v.id == id); if(!x) return;
   const mine = r.pauses.filter(z => z.member_id == id), [yy, mm] = DYM.split('-').map(Number), e3 = new Date(yy, mm + 1, 1);
@@ -794,15 +797,16 @@ async function duesPage(){
   const paid = r.list.filter(x => x.status == '납부' || x.status == '연납'), yr = r.list.filter(x => x.status == '연납'), ex = r.list.filter(x => x.status == '면제' || x.status == '면제대상'), ps = r.list.filter(x => x.status == '일시중단'), un = r.list.filter(x => x.status == '미납');
   const total = paid.filter(x => x.status == '납부').reduce((a, x) => a + Number(x.amount || 0), 0), need = r.list.length - ex.length - ps.length, pc = need ? Math.round(paid.length * 100 / need) : 0;
   const label = (typeof LANG != 'undefined' && LANG == 'zh') ? `${y}年 ${m}月` : `${y}년 ${m}월`;
-  const [sy, sm] = (r.start_ym || '2027-01').split('-').map(Number);
+  const active = !!r.start_ym, [sy, sm] = (r.start_ym || '0-0').split('-').map(Number);
   const club = r.club || {}, risk = r.risk || [], on = !!club.auto_demote, ml = a => a.map(x => +x.slice(5) + '월').join(', ');
   const autoCard = r.risk ? card('회비 미납 자동 관리', `<div class="it" style="padding:4px 0 10px"><div class="grow"><b>${on ? '켜짐' : '꺼짐'}</b><div class="sub">${on ? '매일 오전 9시 5분 자동 처리' : '켜면 경고·게스트 전환이 시작됩니다'}</div></div>
       ${isAdm() ? `<button class="btn sm ${on ? 'b-ghost' : 'b-green'}" style="width:auto;margin:0" onclick="autoDemote(${!on}, ${risk.filter(x => x.months.length >= 3).length})">${on ? '끄기' : '켜기'}</button>` : ''}</div>
       <div class="hint">매달 8일부터 그 달 회비를 미납으로 봅니다 (회칙: 첫째 주 운동 전 납부).<br>· 미납 회원에게 매일 알림 (켜고 끄는 것과 상관없이 항상)<br>· 미납 2개월 회원: 강등 1주일 전 본인 경고 + 회장·부회장·총무 알림<br>· 미납 3개월 일반 회원: 게스트로 전환 + 공지 자동 등록 (임원은 제외)<br>· 복권은 회칙 제7조에 따라 집행부 회의 후 회장이 회원 관리에서 변경</div>
       <div style="font-weight:800;margin:14px 0 4px">강등 위험 회원</div>
       ${risk.map(x => `<div class="it"><div class="grow">${esc(x.name)}<div class="sub">미납 ${x.months.length}개월 · ${ml(x.months)}</div></div><span class="tag ${x.months.length >= 3 ? 't-no' : 't-wait'}">${x.months.length >= 3 ? (on ? '전환 예정' : '켜면 바로 전환') : '위험'}</span></div>`).join('') || '<div class="sub">없습니다</div>'}`) : '';
-  const nowYm = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 7);
-  const startNote = nowYm < (r.start_ym || '2027-01') ? `<div class="card" style="background:#EAF2FF;padding:12px 16px"><b>회비 관리는 ${sy}년 ${sm}월부터 시작돼요</b><div class="hint" style="margin-top:4px;color:#23406B">그 전에는 미납 표시·미납 알림·자동 강등이 없어요. 지난 장부 기록은 그대로 볼 수 있어요.</div></div>` : '';
+  const startNote = `<div class="card" style="padding:12px 16px;${active ? '' : 'background:#EAF2FF'}"><div class="it" style="padding:0;border:0"><div class="grow"><b>회비 관리 ${active ? '진행 중' : '중지됨'}</b>
+      <div class="hint" style="margin-top:4px;${active ? '' : 'color:#23406B'}">${active ? `${sy}년 ${sm}월부터 미납 표시·미납 알림·자동 강등을 계산해요.` : '지금은 미납 표시·미납 알림·자동 강등이 없어요. 지난 장부 기록은 그대로 볼 수 있어요.'}</div></div>
+      ${can || isAdm() ? `<button class="btn sm ${active ? 'b-ghost' : 'b-green'}" style="width:auto;margin:0" onclick="duesActive(${!active})">${active ? '중지' : '시작'}</button>` : ''}</div></div>`;
   V(`${startNote}${myDuesHtml(md)}${autoCard}<div class="card"><div class="ct"><button class="btn b-ghost sm" onclick="dMove(-1)">‹</button><span data-nt>${label} · 전체 회원</span><button class="btn b-ghost sm" onclick="dMove(1)">›</button></div>
       <div style="display:flex;justify-content:space-between;font-size:14px"><span>납부 <b>${paid.length}</b> / ${need}명</span><span>미납 <b style="color:#B3261E">${un.length}</b>명</span><span>입금 <b>${yen(total)}</b></span></div>
       <div style="margin-top:8px;background:var(--soft);border-radius:99px;height:10px;overflow:hidden"><div style="height:100%;width:${pc}%;background:var(--green)"></div></div>
@@ -813,8 +817,6 @@ async function duesPage(){
     ${can ? card('회비 설정', `<label>월 회비 금액 (위안)</label><input id="da" type="number" inputmode="decimal" value="${r.amount || ''}" placeholder="예) 200">
       <label>연납(1년 일시납) 금액 (위안)</label><input id="dy" type="number" inputmode="decimal" value="${r.year_amount || ''}" placeholder="예) 2000">
       <label>연납 기한 (선택)</label><input id="dl" type="date" value="${esc(r.year_deadline || '')}">
-      <label>회비 관리 시작 달</label><input id="dst" type="month" value="${esc(r.start_ym || '2027-01')}">
-      <div class="hint" style="margin-top:4px">이 달부터 미납 표시·매일 미납 알림·자동 강등이 시작돼요. 그 전 달은 미납으로 보지 않아요.</div>
       <button class="btn sm" id="ds">설정 저장</button>
       <div class="hint" style="margin-top:8px">아래에서 '납부'로 바꾸면 수입(회비)으로 자동 등록되어 잔액·결산에 반영됩니다. '연납'을 고르면 연회비가 한 번 등록되고 그해 모든 달이 납부로 표시됩니다. '미납'으로 되돌리면 자동으로 빠집니다.</div>`) : ''}
     ${(r.pauses.length || r.list.some(x => x.exempt)) ? card('일시중단 · 면제 대상', r.list.filter(x => x.exempt).map(x => `<div class="it"><div class="grow">${esc(x.name)}<div class="sub">회비 면제 대상${x.note ? ' · ' + esc(x.note) : ''}</div></div></div>`).join('')
@@ -829,7 +831,7 @@ async function duesPage(){
     ${can && un.length ? `<button class="btn b-green" id="dr">미납자 ${un.length}명에게 알림 보내기</button>` : ''}
     <button class="btn" onclick="share(window._sh)">납부 현황 복사 (위챗에 공유)</button>`);
   window._sh = `💰 ${y}년 ${m}월 회비 납부 현황 (${paid.length}/${need}명)` + (yr.length ? `\n🏅 연납: ${yr.map(x => x.name).join(', ')}` : '') + (un.length ? `\n미납: ${un.map(x => x.name).join(', ')}` : '\n전원 납부 완료 🎉') + (r.amount > 0 ? `\n월 회비 ${yen(r.amount)}` : '') + (r.year_amount > 0 ? ` · 연납 ${yen(r.year_amount)}${r.year_deadline ? ' (' + r.year_deadline + '까지)' : ''}` : '');
-  if($('#ds')) $('#ds').onclick = async () => { await api('duesAmount', { amount:$('#da').value, year_amount:$('#dy').value, year_deadline:$('#dl').value, start_ym:$('#dst').value }); toast('저장했습니다'); duesPage() };
+  if($('#ds')) $('#ds').onclick = async () => { await api('duesAmount', { amount:$('#da').value, year_amount:$('#dy').value, year_deadline:$('#dl').value }); toast('저장했습니다'); duesPage() };
   if($('#dr')) $('#dr').onclick = async () => { if(!await ask(`미납자 ${un.length}명에게 알림을 보낼까요?`, { ok:'보내기' })) return; await api('duesRemind', { ym:DYM }); toast('알림을 보냈습니다') };
 }
 async function autoDemote(v, now3){

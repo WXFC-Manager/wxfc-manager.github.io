@@ -238,7 +238,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WXFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612021425';
+const APPVER = '202612040914';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -1629,9 +1629,9 @@ async function mePage(sec){
           <button class="btn ${u.video_admin ? 'b-green' : 'b-ghost'} sm" title="영상 관리 권한" aria-label="영상 관리 권한" onclick="setU(${u.id},{video_admin:${!u.video_admin}})" style="display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:36px">${ico('video', 18)}</button>
           <button class="btn b-ghost sm" onclick="more(${u.id},'${esc(u.name)}','${esc(u.position)}')">⋯</button>`}</div></div>`).join(''))
       + (() => { const L = r.users.filter(u => u.left_at).sort((a, b) => String(b.left_at).localeCompare(String(a.left_at)) || a.name.localeCompare(b.name));
-        return card(`탈퇴자 명단 (${L.length}명)`, `<div class="hint" style="margin-bottom:8px">회원 삭제를 누르면 여기로 옮겨져요 (휴지통). 로그인·명단·알림에서 빠지고 기록은 남아요. <b>완전 삭제</b>해야 정말로 지워져요.</div>`
+        return `<details class="card" id="leftbox" style="padding:14px 18px"${LEFTOPEN ? ' open' : ''}><summary style="cursor:pointer;font-weight:800;font-size:16px;list-style:none;display:flex;align-items:center;justify-content:space-between">탈퇴자 명단 (${L.length}명)<span class="sub" style="margin:0;font-weight:600">${LEFTOPEN ? '접기 ▴' : '더보기 ▾'}</span></summary><div style="margin-top:10px"><div class="hint" style="margin-bottom:8px">회원 삭제를 누르면 여기로 옮겨져요 (휴지통). 로그인·명단·알림에서 빠지고 기록은 남아요. <b>완전 삭제</b>해야 정말로 지워져요.</div>`
           + (L.map(u => `<div class="it">${avi(u.photo, 40)}<div class="grow">${esc(u.name)}<div class="sub" style="margin:0">${u.back_no ? '#' + esc(u.back_no) + ' · ' : ''}탈퇴 ${esc(String(u.left_at).replace(/-/g, '.'))}</div></div>
-            <div class="row"><button class="btn b-ghost sm" onclick="restoreU(${u.id},'${esc(u.name)}')">복귀</button><button class="btn b-red sm" onclick="delU(${u.id},'${esc(u.name)}',1)">완전 삭제</button></div></div>`).join('') || '<div class="sub">없어요</div>')) })());
+            <div class="row"><button class="btn b-ghost sm" onclick="restoreU(${u.id},'${esc(u.name)}')">복귀</button><button class="btn b-red sm" onclick="delU(${u.id},'${esc(u.name)}',1)">완전 삭제</button></div></div>`).join('') || '<div class="sub">없어요</div>') + '</div></details>' })());
   }
   if(sec == 'handover' && realBoss){
     V(back + card('회장 인계', `<div class="hint" style="margin-bottom:8px">새 회장을 선택하면 권한이 넘어가고 나는 일반 회원이 됩니다.</div>
@@ -1747,6 +1747,8 @@ async function photoMenu(){
 }
 async function setU(id, d){ await api('setUser', { id, ...d }); toast('변경 완료'); route() }
 async function delU(id, n, hard){ if(!await ask(hard ? `${n}님을 완전히 삭제할까요?` : `${n}님의 가입 신청을 거절할까요?`, { msg: hard ? '되돌릴 수 없어요. 회비·출책 기록에서도 이름이 빠집니다.' : '', ok: hard ? '완전 삭제' : '거절', danger:true })) return; await api('delUser', { id }); toast(hard ? '완전히 삭제했어요' : '거절했어요'); route() }
+let LEFTOPEN = false;
+document.addEventListener('toggle', e => { if(e.target.id == 'leftbox'){ LEFTOPEN = e.target.open; const t = e.target.querySelector('summary .sub'); if(t) t.textContent = LEFTOPEN ? '접기 ▴' : '더보기 ▾' } }, true);
 async function leaveU(id, n){ if(!await ask(`${n}님을 탈퇴 처리할까요?`, { msg:'탈퇴자 명단으로 옮겨져요. 로그인·명단·알림에서 빠지고, 언제든 복귀할 수 있어요. 임원이면 일반 회원으로 바뀌어요.', ok:'탈퇴 처리', danger:true })) return; await api('leaveUser', { id }); toast('탈퇴자 명단으로 옮겼어요'); route() }
 async function restoreU(id, n){ if(!await ask(`${n}님을 회원으로 복귀할까요?`, { ok:'복귀' })) return; await api('restoreUser', { id }); toast('복귀했어요'); route() }
 async function more(id, n, pos){

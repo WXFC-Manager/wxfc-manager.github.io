@@ -1,4 +1,4 @@
--- 패치: 알림 앱·사이트 따로 로그인 · 탈퇴자 명단(휴지통) · 상대팀 저장·공략 메모·회원 의견(GOOD/BAD) · 구장 기억 · 연간 출석 순위 · (이전 패치 포함) 출책(미리 참석 신청) · 회원별 게스트 · 출책 마감 · 출책 알림(10분마다) · 일정/장소 변경 · 경기 취소 · 구장 위치 자동 지정
+-- 패치: 지난 장부 표시 · 알림 앱·사이트 따로 로그인 · 탈퇴자 명단(휴지통) · 상대팀 저장·공략 메모·회원 의견(GOOD/BAD) · 구장 기억 · 연간 출석 순위 · (이전 패치 포함) 출책(미리 참석 신청) · 회원별 게스트 · 출책 마감 · 출책 알림(10분마다) · 일정/장소 변경 · 경기 취소 · 구장 위치 자동 지정
 set search_path=public, extensions;
 alter table attends add column if not exists guests jsonb default '[]';
 alter table matches add column if not exists canceled boolean default false;
@@ -55,6 +55,19 @@ begin
  return jsonb_build_object('token',t);
 end $$;
 grant execute on function login(text,text,text) to anon, authenticated;
+
+create or replace function _due(mid bigint, p_ym text) returns text language sql stable security definer set search_path=public as $$
+ select case
+ when coalesce((select dev from members where id=mid), false) then '해당없음'  -- 최고 관리자(root) 계정은 회비 대상 아님
+ when exists(select 1 from dues d where d.member_id=mid and d.ym=left(p_ym,4) and d.status='연납') then '연납'
+ when exists(select 1 from dues d where d.member_id=mid and d.ym=p_ym) then (select d.status from dues d where d.member_id=mid and d.ym=p_ym)
+ -- 기록이 없는 달: 가입 전이면 해당없음 (이관한 지난 장부는 위에서 먼저 보임)
+ when (select to_char(created_at at time zone 'Asia/Shanghai','YYYY-MM') from members where id=mid) > p_ym then '해당없음'
+ when (select to_char(left_at,'YYYY-MM') from members where id=mid) <= p_ym then '해당없음'  -- 탈퇴한 달부터
+ when exists(select 1 from dues_pause z where z.member_id=mid and coalesce(z.guest,false) and p_ym between z.from_ym and z.to_ym) then '해당없음'
+ when coalesce((select dues_exempt from members where id=mid), false) then '면제대상'
+ when exists(select 1 from dues_pause z where z.member_id=mid and p_ym between z.from_ym and z.to_ym) then '일시중단'
+ else '미납' end $$;
 
 create or replace function api(p_token text, p_action text, p_d jsonb default '{}') returns jsonb
 language plpgsql security definer set search_path=public, extensions as $$

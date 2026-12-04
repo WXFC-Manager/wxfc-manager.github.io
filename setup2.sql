@@ -66,6 +66,7 @@ begin
  'amount', coalesce((select (v->>'amount')::numeric from config where k='dues'),0),
  'year_amount', coalesce((select (v->>'year_amount')::numeric from config where k='dues'),0),
  'year_deadline', (select v->>'year_deadline' from config where k='dues'),
+ 'start_ym', coalesce((select nullif(v->>'start_ym','') from config where k='dues'), '2027-01'),
  'club', (select v - 'daily_on' from config where k='club'),
  'risk', case when me.role in ('회장','부회장','총무') or adm then _dues_risk() end,
  'list', coalesce((select jsonb_agg(jsonb_build_object('id',m.id,'name',m.name,'role',m.role,
@@ -116,7 +117,8 @@ begin
  insert into config values('dues', jsonb_build_object(
  'amount', coalesce(nullif(p_d->>'amount','')::numeric,0),
  'year_amount', coalesce(nullif(p_d->>'year_amount','')::numeric,0),
- 'year_deadline', coalesce(p_d->>'year_deadline','')))
+ 'year_deadline', coalesce(p_d->>'year_deadline',''),
+ 'start_ym', coalesce(nullif(substring(coalesce(p_d->>'start_ym','') from '^\d{4}-\d{2}$'),''), (select v->>'start_ym' from config where k='dues'), '2027-01')))
  on conflict(k) do update set v=excluded.v;
  return jsonb_build_object('ok',true);
 

@@ -1,4 +1,4 @@
--- 패치: 지난 장부 표시 · 알림 앱·사이트 따로 로그인 · 탈퇴자 명단(휴지통) · 상대팀 저장·공략 메모·회원 의견(GOOD/BAD) · 구장 기억 · 연간 출석 순위 · (이전 패치 포함) 출책(미리 참석 신청) · 회원별 게스트 · 출책 마감 · 출책 알림(10분마다) · 일정/장소 변경 · 경기 취소 · 구장 위치 자동 지정
+-- 패치: 회비 관리 시작 달(기본 2027년 1월) · 지난 장부 표시 · 알림 앱·사이트 따로 로그인 · 탈퇴자 명단(휴지통) · 상대팀 저장·공략 메모·회원 의견(GOOD/BAD) · 구장 기억 · 연간 출석 순위 · (이전 패치 포함) 출책(미리 참석 신청) · 회원별 게스트 · 출책 마감 · 출책 알림(10분마다) · 일정/장소 변경 · 경기 취소 · 구장 위치 자동 지정
 set search_path=public, extensions;
 alter table attends add column if not exists guests jsonb default '[]';
 alter table matches add column if not exists canceled boolean default false;
@@ -61,6 +61,8 @@ create or replace function _due(mid bigint, p_ym text) returns text language sql
  when coalesce((select dev from members where id=mid), false) then '해당없음'  -- 최고 관리자(root) 계정은 회비 대상 아님
  when exists(select 1 from dues d where d.member_id=mid and d.ym=left(p_ym,4) and d.status='연납') then '연납'
  when exists(select 1 from dues d where d.member_id=mid and d.ym=p_ym) then (select d.status from dues d where d.member_id=mid and d.ym=p_ym)
+ -- 회비 관리 시작 달 전에는 미납으로 보지 않음 (기본 2027년 1월 · 회비 설정에서 변경)
+ when p_ym < coalesce((select nullif(v->>'start_ym','') from config where k='dues'), '2027-01') then '해당없음'
  -- 기록이 없는 달: 가입 전이면 해당없음 (이관한 지난 장부는 위에서 먼저 보임)
  when (select to_char(created_at at time zone 'Asia/Shanghai','YYYY-MM') from members where id=mid) > p_ym then '해당없음'
  when (select to_char(left_at,'YYYY-MM') from members where id=mid) <= p_ym then '해당없음'  -- 탈퇴한 달부터
@@ -132,6 +134,7 @@ begin
  'amount', coalesce((select (v->>'amount')::numeric from config where k='dues'),0),
  'year_amount', coalesce((select (v->>'year_amount')::numeric from config where k='dues'),0),
  'year_deadline', (select v->>'year_deadline' from config where k='dues'),
+ 'start_ym', coalesce((select nullif(v->>'start_ym','') from config where k='dues'), '2027-01'),
  'club', (select v - 'daily_on' from config where k='club'),
  'risk', case when me.role in ('회장','부회장','총무') or adm then _dues_risk() end,
  'list', coalesce((select jsonb_agg(jsonb_build_object('id',m.id,'name',m.name,'role',m.role,
@@ -182,7 +185,8 @@ begin
  insert into config values('dues', jsonb_build_object(
  'amount', coalesce(nullif(p_d->>'amount','')::numeric,0),
  'year_amount', coalesce(nullif(p_d->>'year_amount','')::numeric,0),
- 'year_deadline', coalesce(p_d->>'year_deadline','')))
+ 'year_deadline', coalesce(p_d->>'year_deadline',''),
+ 'start_ym', coalesce(nullif(substring(coalesce(p_d->>'start_ym','') from '^\d{4}-\d{2}$'),''), (select v->>'start_ym' from config where k='dues'), '2027-01')))
  on conflict(k) do update set v=excluded.v;
  return jsonb_build_object('ok',true);
 

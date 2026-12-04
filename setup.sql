@@ -201,6 +201,8 @@ create or replace function _due(mid bigint, p_ym text) returns text language sql
  when coalesce((select dev from members where id=mid), false) then '해당없음'  -- 최고 관리자(root) 계정은 회비 대상 아님
  when exists(select 1 from dues d where d.member_id=mid and d.ym=left(p_ym,4) and d.status='연납') then '연납'
  when exists(select 1 from dues d where d.member_id=mid and d.ym=p_ym) then (select d.status from dues d where d.member_id=mid and d.ym=p_ym)
+ -- 회비 관리 시작 달 전에는 미납으로 보지 않음 (기본 2027년 1월 · 회비 설정에서 변경)
+ when p_ym < coalesce((select nullif(v->>'start_ym','') from config where k='dues'), '2027-01') then '해당없음'
  -- 기록이 없는 달: 가입 전이면 해당없음 (이관한 지난 장부는 위에서 먼저 보임)
  when (select to_char(created_at at time zone 'Asia/Shanghai','YYYY-MM') from members where id=mid) > p_ym then '해당없음'
  when (select to_char(left_at,'YYYY-MM') from members where id=mid) <= p_ym then '해당없음'  -- 탈퇴한 달부터

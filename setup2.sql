@@ -137,9 +137,9 @@ begin
  amt := coalesce((select (v->>'year_amount')::numeric from config where k='dues'), 0);
  if amt <= 0 then return _err('먼저 연납 금액을 정해 주세요'); end if;
  if exists(select 1 from dues where member_id=xid and ym=left(ns,4)) then return jsonb_build_object('ok',true); end if;
- insert into pays(type,title,category,amount,reason,status,applicant_id,applicant,history,paid_at)
+ insert into pays(type,title,category,amount,reason,status,applicant_id,applicant,history,paid_at,who)
  values('수입', left(ns,4)||'년 연회비(일시납) · '||(select name from members where id=xid),
- '회비', amt, '회비 납부 현황에서 자동 등록 (연납)', '지급완료', me.id, me.name, _hist(me,'연회비 납부 체크',''), now())
+ '회비', amt, '회비 납부 현황에서 자동 등록 (연납)', '지급완료', me.id, me.name, _hist(me,'연회비 납부 체크',''), now(), (select name from members where id=xid))
  returning id into pid;
  insert into dues(member_id,ym,status,amount,paid_at,by_name,pay_id) values(xid, left(ns,4), '연납', amt, now(), me.name, pid);
  return jsonb_build_object('ok',true);
@@ -158,9 +158,9 @@ begin
  values(xid, ns, p_d->>'status', case when p_d->>'status'='납부' then amt end, now(), me.name, null)
  on conflict(member_id,ym) do update set status=excluded.status, amount=excluded.amount, paid_at=now(), by_name=me.name, pay_id=null;
  if p_d->>'status' = '납부' then
- insert into pays(type,title,category,amount,reason,status,applicant_id,applicant,history,paid_at)
+ insert into pays(type,title,category,amount,reason,status,applicant_id,applicant,history,paid_at,who)
  values('수입', split_part(ns,'-',1)||'년 '||split_part(ns,'-',2)::int||'월 회비 · '||(select name from members where id=xid),
- '회비', amt, '회비 납부 현황에서 자동 등록', '지급완료', me.id, me.name, _hist(me,'회비 납부 체크',''), now())
+ '회비', amt, '회비 납부 현황에서 자동 등록', '지급완료', me.id, me.name, _hist(me,'회비 납부 체크',''), now(), (select name from members where id=xid))
  returning id into pid;
  update dues set pay_id=pid where member_id=xid and ym=ns;
  end if;
@@ -441,7 +441,27 @@ begin
  from generate_series(1,12) g),
  'list', coalesce((select jsonb_agg(x order by x.t) from (select d.id, d.type, d.title, d.category, d.amount, d.applicant, d.t
  from d, r where d.t >= r.s and d.t < r.e) x),'[]'::jsonb),
- 'years', coalesce((select jsonb_agg(distinct extract(year from d.t)::int) from d),'[]'::jsonb)));
+ 'years', coalesce((select jsonb_agg(distinct extract(year from d.t)::int) from d),'[]'::jsonb),
+ 'icats', coalesce((select jsonb_agg(x order by x.amt desc) from (select d.category cat, sum(d.amount) amt, count(*) cnt from d, r
+ where d.type='수입' and d.t >= r.s and d.t < r.e group by d.category) x),'[]'::jsonb),
+ 'donors', coalesce((select jsonb_agg(x order by x.total desc, x.who) from (select coalesce(nullif(pz.who,''),'이름 없음') who, sum(pz.amount) total,
+ jsonb_agg(jsonb_build_object('id',pz.id,'title',pz.title,'amount',pz.amount,'t',pz.paid_at) order by pz.paid_at) items
+ from pays pz, r where pz.status='지급완료' and pz.type='수입' and pz.category='찬조' and (pz.paid_at at time zone 'Asia/Shanghai') >= r.s and (pz.paid_at at time zone 'Asia/Shanghai') < r.e
+ group by 1) x),'[]'::jsonb),
+ 'roster', case when xid = 0 then jsonb_build_object(
+ 'active', (select count(*) from members where approved and left_at is null and not coalesce(dev,false)),
+ 'staff', coalesce((select jsonb_agg(jsonb_build_object('name',name,'role',role) order by array_position(array['회장','부회장','총무','감독','코치'],role), name)
+ from members where approved and left_at is null and not coalesce(dev,false) and role in ('회장','부회장','총무','감독','코치')),'[]'::jsonb),
+ 'guests', (select count(*) from members where approved and left_at is null and not coalesce(dev,false) and role='게스트'),
+ 'joined', coalesce((select jsonb_agg(jsonb_build_object('name',name,'on',joined_on) order by joined_on, name) from members
+ where not coalesce(dev,false) and extract(year from joined_on) = n),'[]'::jsonb),
+ 'left', coalesce((select jsonb_agg(jsonb_build_object('name',name,'on',left_at) order by left_at, name) from members
+ where not coalesce(dev,false) and extract(year from left_at) = n),'[]'::jsonb)) end,
+ 'duesum', case when xid = 0 then jsonb_build_object(
+ 'yearly', coalesce((select jsonb_agg(mb.name order by mb.name) from dues du join members mb on mb.id=du.member_id where du.ym = n::text and du.status='연납'),'[]'::jsonb),
+ 'exempt', coalesce((select jsonb_agg(distinct mb.name) from dues du join members mb on mb.id=du.member_id where du.ym like n||'-%' and du.status='면제'),'[]'::jsonb),
+ 'monthly', coalesce((select jsonb_agg(distinct mb.name) from dues du join members mb on mb.id=du.member_id where du.ym like n||'-%' and du.status='납부'
+ and not exists(select 1 from dues y where y.member_id=du.member_id and y.ym=n::text)),'[]'::jsonb)) end));
 
  when 'notiPoll' then  -- 운영진 알림 앱이 1분마다 호출 (가볍게)
  return jsonb_build_object('max', coalesce((select max(id) from notis where to_id=me.id),0),
@@ -464,12 +484,13 @@ begin
  ok := p_d->>'type' = '수입';
  if not staff then return _err('결제안은 운영진만 올릴 수 있습니다'); end if;
  if ok and me.role not in ('회장','총무') then return _err('수입은 회장·총무만 등록할 수 있습니다'); end if;
- insert into pays(type,title,category,amount,reason,receipts,status,applicant_id,applicant,history,paid_at,skip_vice)
+ insert into pays(type,title,category,amount,reason,receipts,status,applicant_id,applicant,history,paid_at,skip_vice,who)
  values(case when ok then '수입' else '지출' end, p_d->>'title', coalesce(p_d->>'category','기타'),
  (p_d->>'amount')::numeric, coalesce(p_d->>'reason',''), coalesce(p_d->'receipts','[]'),
  case when ok then '지급완료' else '회장결재' end, me.id, me.name,
  _hist(me, case when ok then '수입 등록' else '결제안 신청' end, ''), case when ok then now() end,
- not exists(select 1 from members where approved and role='부회장'))
+ not exists(select 1 from members where approved and role='부회장'),
+ case when ok then nullif(left(trim(coalesce(p_d->>'who','')),40),'') end)
  returning * into p;
  if not ok then perform _notify(_ids(array['회장']), '결제안 승인 요청', me.name||': '||p.title||' ¥'||p.amount, '#/pay/'||p.id); end if;
  return jsonb_build_object('id', p.id);

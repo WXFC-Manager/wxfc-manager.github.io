@@ -1,4 +1,4 @@
--- 패치: 회비 관리 시작·중지(기본 중지) · 지난 장부 표시 · 알림 앱·사이트 따로 로그인 · 탈퇴자 명단(휴지통) · 상대팀 저장·공략 메모·회원 의견(GOOD/BAD) · 구장 기억 · 연간 출석 순위 · (이전 패치 포함) 출책(미리 참석 신청) · 회원별 게스트 · 출책 마감 · 출책 알림(10분마다) · 일정/장소 변경 · 경기 취소 · 구장 위치 자동 지정
+-- 패치: 연말결산(찬조자·회원 현황·회비 현황) · 회비 관리 시작·중지(기본 중지) · 지난 장부 표시 · 알림 앱·사이트 따로 로그인 · 탈퇴자 명단(휴지통) · 상대팀 저장·공략 메모·회원 의견(GOOD/BAD) · 구장 기억 · 연간 출석 순위 · (이전 패치 포함) 출책(미리 참석 신청) · 회원별 게스트 · 출책 마감 · 출책 알림(10분마다) · 일정/장소 변경 · 경기 취소 · 구장 위치 자동 지정
 set search_path=public, extensions;
 alter table attends add column if not exists guests jsonb default '[]';
 alter table matches add column if not exists canceled boolean default false;
@@ -8,53 +8,6 @@ alter table matches add column if not exists change_note text;
 alter table matches add column if not exists changed_at timestamptz;
 alter table matches add column if not exists rsvp_notify jsonb default '{"reg":true,"pre":true,"sum":true,"am":true}';
 alter table matches add column if not exists rsvp_sent jsonb default '{}';
-
-create table if not exists opponents(
- id bigint generated always as identity primary key, name text unique not null,
- memo text default '', memo_by text, memo_at timestamptz, created_at timestamptz default now());
-create table if not exists opp_notes(
- id bigint generated always as identity primary key, opp_id bigint references opponents(id) on delete cascade,
- match_id bigint references matches(id) on delete set null, member_id bigint references members(id) on delete cascade,
- kind text default 'BAD', body text, created_at timestamptz default now());
-create table if not exists venues(
- id bigint generated always as identity primary key, name text unique not null, address text default '', updated_at timestamptz default now());
-alter table venues enable row level security;
-insert into venues(name, address) select distinct on (trim(venue)) trim(venue), coalesce(address,'') from matches
- where trim(coalesce(venue,'')) <> '' order by trim(venue), id desc on conflict(name) do nothing;
-alter table opponents enable row level security;
-alter table opp_notes enable row level security;
-update opp_notes set kind = case kind when '잘한 점' then 'GOOD' else 'BAD' end where kind not in ('GOOD','BAD');
-alter table opp_notes alter column kind set default 'BAD';
-insert into opponents(name) select distinct trim(opponent) from matches where trim(coalesce(opponent,'')) <> '' on conflict(name) do nothing;
-
-alter table sessions add column if not exists kind text default 'web';
-drop function if exists login(text, text);
-create or replace function login(p_name text, p_pw text, p_kind text default 'web') returns jsonb
-language plpgsql security definer set search_path=public, extensions as $$
-declare m members; t uuid; k text := case when p_kind = 'app' then 'app' else 'web' end;
-begin
- select * into m from members where name = trim(coalesce(p_name,''));
- if m.id is null then return _err('이름 또는 비밀번호가 틀립니다'); end if;
- if m.lock_until is not null and m.lock_until > now() then
- return _err('비밀번호를 5번 틀려 잠겼습니다. '||ceil(extract(epoch from m.lock_until - now())/60)::int||'분 뒤에 다시 시도하세요');
- end if;
- if m.pw <> crypt(coalesce(p_pw,''), m.pw) then
- update members set fail_count = case when coalesce(fail_count,0) + 1 >= 5 then 0 else coalesce(fail_count,0) + 1 end,
- lock_until = case when coalesce(fail_count,0) + 1 >= 5 then now() + interval '10 minutes' else lock_until end where id = m.id;
- if coalesce(m.fail_count,0) + 1 >= 5 then return _err('비밀번호를 5번 틀려 10분간 잠겼습니다'); end if;
- return _err('이름 또는 비밀번호가 틀립니다 ('||(coalesce(m.fail_count,0)+1)||'/5)');
- end if;
- update members set fail_count = 0, lock_until = null where id = m.id;
- if m.left_at is not null then return _err('탈퇴 처리된 회원입니다. 회장에게 문의하세요'); end if;
- if not m.approved then return _err('회장 승인 대기 중입니다'); end if;
- if exists(select 1 from sessions where member_id = m.id and coalesce(kind,'web') = k) then
- delete from sessions where member_id = m.id and coalesce(kind,'web') = k;
- perform _notify(array[m.id], '새 기기에서 로그인됨', case when k='app' then '다른 휴대폰의 알림 앱' else '다른 브라우저(사이트)' end || '에서 로그인해 이전 기기는 자동 로그아웃되었습니다. 본인이 아니라면 바로 비밀번호를 바꾸세요', '#/me');
- end if;
- insert into sessions(member_id, kind) values(m.id, k) returning token into t;
- return jsonb_build_object('token',t);
-end $$;
-grant execute on function login(text,text,text) to anon, authenticated;
 
 create or replace function _due(mid bigint, p_ym text) returns text language sql stable security definer set search_path=public as $$
  select case
@@ -70,6 +23,10 @@ create or replace function _due(mid bigint, p_ym text) returns text language sql
  when coalesce((select dues_exempt from members where id=mid), false) then '면제대상'
  when exists(select 1 from dues_pause z where z.member_id=mid and p_ym between z.from_ym and z.to_ym) then '일시중단'
  else '미납' end $$;
+
+alter table pays add column if not exists who text;
+alter table members add column if not exists joined_on date;
+alter table members alter column joined_on set default current_date;
 
 create or replace function api(p_token text, p_action text, p_d jsonb default '{}') returns jsonb
 language plpgsql security definer set search_path=public, extensions as $$
@@ -204,9 +161,9 @@ begin
  amt := coalesce((select (v->>'year_amount')::numeric from config where k='dues'), 0);
  if amt <= 0 then return _err('먼저 연납 금액을 정해 주세요'); end if;
  if exists(select 1 from dues where member_id=xid and ym=left(ns,4)) then return jsonb_build_object('ok',true); end if;
- insert into pays(type,title,category,amount,reason,status,applicant_id,applicant,history,paid_at)
+ insert into pays(type,title,category,amount,reason,status,applicant_id,applicant,history,paid_at,who)
  values('수입', left(ns,4)||'년 연회비(일시납) · '||(select name from members where id=xid),
- '회비', amt, '회비 납부 현황에서 자동 등록 (연납)', '지급완료', me.id, me.name, _hist(me,'연회비 납부 체크',''), now())
+ '회비', amt, '회비 납부 현황에서 자동 등록 (연납)', '지급완료', me.id, me.name, _hist(me,'연회비 납부 체크',''), now(), (select name from members where id=xid))
  returning id into pid;
  insert into dues(member_id,ym,status,amount,paid_at,by_name,pay_id) values(xid, left(ns,4), '연납', amt, now(), me.name, pid);
  return jsonb_build_object('ok',true);
@@ -223,9 +180,9 @@ begin
  values(xid, ns, p_d->>'status', case when p_d->>'status'='납부' then amt end, now(), me.name, null)
  on conflict(member_id,ym) do update set status=excluded.status, amount=excluded.amount, paid_at=now(), by_name=me.name, pay_id=null;
  if p_d->>'status' = '납부' then
- insert into pays(type,title,category,amount,reason,status,applicant_id,applicant,history,paid_at)
+ insert into pays(type,title,category,amount,reason,status,applicant_id,applicant,history,paid_at,who)
  values('수입', split_part(ns,'-',1)||'년 '||split_part(ns,'-',2)::int||'월 회비 · '||(select name from members where id=xid),
- '회비', amt, '회비 납부 현황에서 자동 등록', '지급완료', me.id, me.name, _hist(me,'회비 납부 체크',''), now())
+ '회비', amt, '회비 납부 현황에서 자동 등록', '지급완료', me.id, me.name, _hist(me,'회비 납부 체크',''), now(), (select name from members where id=xid))
  returning id into pid;
  update dues set pay_id=pid where member_id=xid and ym=ns;
  end if;
@@ -502,7 +459,27 @@ begin
  from generate_series(1,12) g),
  'list', coalesce((select jsonb_agg(x order by x.t) from (select d.id, d.type, d.title, d.category, d.amount, d.applicant, d.t
  from d, r where d.t >= r.s and d.t < r.e) x),'[]'::jsonb),
- 'years', coalesce((select jsonb_agg(distinct extract(year from d.t)::int) from d),'[]'::jsonb)));
+ 'years', coalesce((select jsonb_agg(distinct extract(year from d.t)::int) from d),'[]'::jsonb),
+ 'icats', coalesce((select jsonb_agg(x order by x.amt desc) from (select d.category cat, sum(d.amount) amt, count(*) cnt from d, r
+ where d.type='수입' and d.t >= r.s and d.t < r.e group by d.category) x),'[]'::jsonb),
+ 'donors', coalesce((select jsonb_agg(x order by x.total desc, x.who) from (select coalesce(nullif(pz.who,''),'이름 없음') who, sum(pz.amount) total,
+ jsonb_agg(jsonb_build_object('id',pz.id,'title',pz.title,'amount',pz.amount,'t',pz.paid_at) order by pz.paid_at) items
+ from pays pz, r where pz.status='지급완료' and pz.type='수입' and pz.category='찬조' and (pz.paid_at at time zone 'Asia/Shanghai') >= r.s and (pz.paid_at at time zone 'Asia/Shanghai') < r.e
+ group by 1) x),'[]'::jsonb),
+ 'roster', case when xid = 0 then jsonb_build_object(
+ 'active', (select count(*) from members where approved and left_at is null and not coalesce(dev,false)),
+ 'staff', coalesce((select jsonb_agg(jsonb_build_object('name',name,'role',role) order by array_position(array['회장','부회장','총무','감독','코치'],role), name)
+ from members where approved and left_at is null and not coalesce(dev,false) and role in ('회장','부회장','총무','감독','코치')),'[]'::jsonb),
+ 'guests', (select count(*) from members where approved and left_at is null and not coalesce(dev,false) and role='게스트'),
+ 'joined', coalesce((select jsonb_agg(jsonb_build_object('name',name,'on',joined_on) order by joined_on, name) from members
+ where not coalesce(dev,false) and extract(year from joined_on) = n),'[]'::jsonb),
+ 'left', coalesce((select jsonb_agg(jsonb_build_object('name',name,'on',left_at) order by left_at, name) from members
+ where not coalesce(dev,false) and extract(year from left_at) = n),'[]'::jsonb)) end,
+ 'duesum', case when xid = 0 then jsonb_build_object(
+ 'yearly', coalesce((select jsonb_agg(mb.name order by mb.name) from dues du join members mb on mb.id=du.member_id where du.ym = n::text and du.status='연납'),'[]'::jsonb),
+ 'exempt', coalesce((select jsonb_agg(distinct mb.name) from dues du join members mb on mb.id=du.member_id where du.ym like n||'-%' and du.status='면제'),'[]'::jsonb),
+ 'monthly', coalesce((select jsonb_agg(distinct mb.name) from dues du join members mb on mb.id=du.member_id where du.ym like n||'-%' and du.status='납부'
+ and not exists(select 1 from dues y where y.member_id=du.member_id and y.ym=n::text)),'[]'::jsonb)) end));
 
  when 'notiPoll' then  -- 운영진 알림 앱이 1분마다 호출 (가볍게)
  return jsonb_build_object('max', coalesce((select max(id) from notis where to_id=me.id),0),
@@ -525,12 +502,13 @@ begin
  ok := p_d->>'type' = '수입';
  if not staff then return _err('결제안은 운영진만 올릴 수 있습니다'); end if;
  if ok and me.role not in ('회장','총무') then return _err('수입은 회장·총무만 등록할 수 있습니다'); end if;
- insert into pays(type,title,category,amount,reason,receipts,status,applicant_id,applicant,history,paid_at,skip_vice)
+ insert into pays(type,title,category,amount,reason,receipts,status,applicant_id,applicant,history,paid_at,skip_vice,who)
  values(case when ok then '수입' else '지출' end, p_d->>'title', coalesce(p_d->>'category','기타'),
  (p_d->>'amount')::numeric, coalesce(p_d->>'reason',''), coalesce(p_d->'receipts','[]'),
  case when ok then '지급완료' else '회장결재' end, me.id, me.name,
  _hist(me, case when ok then '수입 등록' else '결제안 신청' end, ''), case when ok then now() end,
- not exists(select 1 from members where approved and role='부회장'))
+ not exists(select 1 from members where approved and role='부회장'),
+ case when ok then nullif(left(trim(coalesce(p_d->>'who','')),40),'') end)
  returning * into p;
  if not ok then perform _notify(_ids(array['회장']), '결제안 승인 요청', me.name||': '||p.title||' ¥'||p.amount, '#/pay/'||p.id); end if;
  return jsonb_build_object('id', p.id);

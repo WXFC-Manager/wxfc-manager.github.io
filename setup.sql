@@ -122,6 +122,10 @@ create table if not exists matches(
 create table if not exists attends(
  match_id bigint references matches(id) on delete cascade, member_id bigint references members(id) on delete cascade,
  member_name text, status text, at timestamptz default now(), primary key(match_id, member_id));
+-- 연말결산용: 수입의 보낸 사람(찬조자·회비 낸 회원), 회원 가입일
+alter table pays add column if not exists who text;
+alter table members add column if not exists joined_on date;
+alter table members alter column joined_on set default current_date;
 -- 상대팀: 이름만 저장 (경기의 opponent 글자와 이름으로 연결) · 감독·코치·회장의 공략 메모 · 회원 의견(GOOD/BAD)
 create table if not exists opponents(
  id bigint generated always as identity primary key, name text unique not null,

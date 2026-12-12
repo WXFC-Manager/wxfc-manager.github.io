@@ -238,7 +238,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WXFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612040935';
+const APPVER = '202612121237';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -607,6 +607,7 @@ function payNew(kind){
     <label>제목</label><input id="ft" placeholder="${inc ? '예) 11월 회비' : '예) 11월 셋째 주 구장 대여'}">
     <label>항목</label><select id="fc">${cats.map(c => `<option>${c}</option>`).join('')}</select>
     <label>금액 (위안)</label><input id="fa" type="number" inputmode="decimal" placeholder="0">
+    ${inc ? `<label>보낸 사람 (선택)</label><input id="fw" placeholder="예) 찬조한 사람 이름" autocomplete="off"><div class="hint" style="margin-top:4px">찬조는 이름을 넣으면 연말결산 '찬조 내역'에 사람별로 모여요.</div>` : ''}
     <label>${inc ? '메모' : '사유'}</label><textarea id="fr" placeholder="상세 내용"></textarea>
     <label>${inc ? '입금 캡처' : '영수증·견적'} 사진</label>
     <div class="thumbs" id="th"></div>
@@ -617,7 +618,7 @@ function payNew(kind){
   draw();
   $('#fs').onclick = async e => {
     e.target.disabled = true;
-    try { const r = await api('paySave', { type: inc?'수입':'지출', title:$('#ft').value.trim(), category:$('#fc').value, amount:+$('#fa').value, reason:$('#fr').value, receipts:files });
+    try { const r = await api('paySave', { type: inc?'수입':'지출', title:$('#ft').value.trim(), category:$('#fc').value, amount:+$('#fa').value, reason:$('#fr').value, receipts:files, who: $('#fw') ? $('#fw').value.trim() : '' });
       toast('등록 완료'); location.replace('#/pay/' + r.id) } catch(x){ e.target.disabled = false }
   };
 }
@@ -627,7 +628,7 @@ async function payDetail(id){
   const myTurn = (ME.role=='회장' && p.status=='회장결재') || (ME.role=='부회장' && p.status=='부회장결재');
   V(`<div class="hero"><div>${p.type=='수입'?'<span class="tag t-done">입금</span>':tag(p.status)}</div>
       <h1 class="ht" style="font-size:22px;margin:12px 0 0">${esc(p.title)}</h1><div class="ht" style="font-size:32px;margin-top:6px">${p.type=='수입'?'+':''}${yen(p.amount)}</div></div>
-    <div class="card">${kv('구분', esc(p.type) + ' · ' + esc(p.category))}${kv(p.type=='수입' ? '등록' : '신청자', esc(p.applicant))}${kv('신청일', fdt(p.created_at))}
+    <div class="card">${kv('구분', esc(p.type) + ' · ' + esc(p.category))}${kv(p.type=='수입' ? '등록' : '신청자', esc(p.applicant))}${p.who ? kv('보낸 사람', esc(p.who)) : ''}${kv('신청일', fdt(p.created_at))}
       <div style="padding:10px 0"><div class="sub" style="margin:0 0 6px">${p.type=='수입' ? '메모' : '사유'}</div><div class="txt">${esc(p.reason) || '-'}</div></div>
       ${p.reject_reason ? `<div class="sub" style="color:#B3261E">반려 사유: ${esc(p.reject_reason)}</div>` : ''}
       ${(p.receipts||[]).length ? `<div class="thumbs" style="margin-top:6px">${thumbs(p.receipts)}</div>` : ''}</div>
@@ -1116,6 +1117,21 @@ async function reportPage(){
       <div class="hr"><span>기간 수입 ${yen(r.income)}</span><span>기간 순액 ${net >= 0 ? '+' : ''}${yen(net)}</span></div></div>
     <div class="card"><div class="ct">잔액 흐름</div><div style="display:flex;gap:8px">
       ${box('전기 이월', yen(r.carry))}${box('기간 순액', (net >= 0 ? '+' : '') + yen(net), net >= 0 ? 'var(--green)' : '#B3261E')}${box('기말 잔액', yen(end), 'var(--navy)')}</div></div>
+    ${(() => { if(RM) return '';
+      const ro = r.roster || {}, du = r.duesum || {}, dn = r.donors || [], dtot = dn.reduce((a, x) => a + +x.total, 0), itot = r.income || 1;
+      const names = (l, empty) => l && l.length ? l.map(x => esc(typeof x == 'string' ? x : x.name)).join(', ') : `<span class="sub" style="margin:0">${empty || '없음'}</span>`;
+      const sec = (t, n, body) => `<div style="padding:10px 0;border-top:1px solid var(--line)"><div style="display:flex;justify-content:space-between;font-weight:700"><span>${t}</span><span>${n}</span></div><div style="margin-top:4px;line-height:1.6;font-size:14px">${body}</div></div>`;
+      return card(`${r.year}년 총결산`, `<div style="display:flex;gap:8px">${box('수입', yen(r.income), 'var(--green)')}${box('지출', yen(r.spend))}${box('연말 잔액', yen(end), 'var(--navy)')}</div>
+          <div style="font-weight:800;margin:14px 0 4px">수입 구성</div>
+          ${(r.icats || []).map(c => `<div class="it" style="padding:8px 0"><div class="grow">${esc(c.cat)} <span class="sub" style="display:inline;margin:0">${c.cnt}건</span><div style="height:6px;background:var(--soft);border-radius:99px;margin-top:6px"><div style="height:100%;width:${Math.round(c.amt * 100 / itot)}%;background:var(--green);border-radius:99px"></div></div></div><b style="margin-left:12px">${yen(c.amt)}</b></div>`).join('') || '<div class="sub">없음</div>'}`)
+        + card(`찬조 내역`, dn.length ? dn.map(x => `<div class="it" style="padding:9px 0;align-items:flex-start"><div class="grow"><b>${esc(x.who)}</b><div class="sub" style="margin:2px 0 0">${x.items.map(i => esc(i.title.replace(' · ' + x.who, '')) + ' ' + yen(i.amount)).join(' · ')}</div></div><b style="margin-left:12px">${yen(x.total)}</b></div>`).join('')
+            + `<div style="display:flex;justify-content:space-between;padding-top:10px;border-top:1px solid var(--line);font-weight:800"><span>찬조 합계 (${dn.length}명)</span><span>${yen(dtot)}</span></div>` : '<div class="sub">올해 찬조가 없어요</div>')
+        + card(`회원 현황`, `${sec('현재 회원', ro.active + '명' + (ro.guests ? ` (게스트 ${ro.guests})` : ''), (ro.staff || []).map(x => `${esc(x.role)} ${esc(x.name)}`).join(' · ') || '')}
+            ${sec('신입', (ro.joined || []).length + '명', (ro.joined || []).length ? ro.joined.map(x => `${esc(x.name)} <span class="sub" style="display:inline;margin:0">${+String(x.on).slice(5, 7)}월</span>`).join(', ') : names([]))}
+            ${sec('탈퇴', (ro.left || []).length + '명', names(ro.left))}`)
+        + card(`회비 현황`, `${sec('연납 (완납)', (du.yearly || []).length + '명', names(du.yearly))}${sec('월납', (du.monthly || []).length + '명', names(du.monthly))}${sec('면제', (du.exempt || []).length + '명', names(du.exempt))}
+            <div style="display:flex;justify-content:space-between;padding-top:10px;border-top:1px solid var(--line);font-weight:800"><span>회비 수입</span><span>${yen(((r.icats || []).find(c => c.cat == '회비') || {}).amt || 0)}</span></div>`);
+    })()}
     ${card('항목별 지출', r.cats.map(c => `<div class="it"><div class="grow">${esc(c.cat)}<div style="height:6px;background:var(--soft);border-radius:99px;margin-top:6px"><div style="height:100%;width:${r.spend ? Math.round(c.amt*100/r.spend) : 0}%;background:var(--red);border-radius:99px"></div></div></div><span class="amt">${yen(c.amt)}</span></div>`).join('') || empty('이 기간 지출이 없습니다'))}
     ${!RM ? card(`${r.year}년 월별`, `<table style="width:100%;border-collapse:collapse;font-size:13px"><tr style="color:#636E7B"><td>월</td><td style="text-align:right">수입</td><td style="text-align:right">지출</td><td style="width:38%"></td></tr>
       ${r.months.map(m => `<tr onclick="RM=${m.m};reportPage()" style="cursor:pointer;border-top:1px solid var(--line)"><td style="padding:7px 0">${m.m}월</td>
@@ -1127,6 +1143,10 @@ async function reportPage(){
     <button class="btn" onclick="share(window._sh)">결산 요약 복사 (위챗에 공유)</button>
     <div class="hint" style="margin-top:10px">지급완료된 건만, 지급한 날짜 기준으로 계산합니다. 전기 이월 = 이 기간 이전까지의 잔액.</div>`);
   window._sh = `📊 ${per} 결산\n전기 이월 ${yen(r.carry)}\n수입 ${yen(r.income)} / 지출 ${yen(r.spend)}\n기말 잔액 ${yen(end)}` + (r.cats.length ? '\n' + r.cats.map(c => `· ${c.cat} ${yen(c.amt)}`).join('\n') : '');
+  if(!RM && r.roster){ const ro = r.roster, du = r.duesum || {}, dn = r.donors || [];
+    window._sh += `\n\n👥 회원 ${ro.active}명 · 신입 ${(ro.joined || []).length}명${(ro.joined || []).length ? ' (' + ro.joined.map(x => x.name).join(', ') + ')' : ''} · 탈퇴 ${(ro.left || []).length}명${(ro.left || []).length ? ' (' + ro.left.map(x => x.name).join(', ') + ')' : ''}`
+      + `\n💰 회비 수입 ${yen(((r.icats || []).find(c => c.cat == '회비') || {}).amt || 0)} · 연납 ${(du.yearly || []).length}명 · 월납 ${(du.monthly || []).length}명 · 면제 ${(du.exempt || []).length}명`
+      + (dn.length ? `\n🙏 찬조 ${yen(dn.reduce((a, x) => a + +x.total, 0))}\n` + dn.map(x => `· ${x.who} ${yen(x.total)}`).join('\n') : '') }
   $('#ry').onchange = e => { RY = +e.target.value; reportPage() };
   $('#rc').onclick = () => {
     const rows = [['구분','제목','항목','금액','신청자','지급일'], ...r.list.map(p => [p.type, p.title, p.category, p.amount, p.applicant, fdt(p.t)]),

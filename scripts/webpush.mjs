@@ -9,6 +9,7 @@ if (KEY.length < 24) { console.log('WXFC_SYNC_KEY 금고 값이 없어서 건너
 async function rpc(action, d = {}) {
   const r = await fetch(SB, { method: 'POST', headers: { apikey: PK, Authorization: 'Bearer ' + PK, 'Content-Type': 'application/json' },
     body: JSON.stringify({ p_key: KEY, p_action: action, p_d: d }) });
+  if (r.status == 404) { console.log('아직 patch.sql 실행 전 — 건너뜀'); process.exit(0); }
   if (!r.ok) throw new Error('서버 응답 ' + r.status);
   const j = await r.json(); if (j && j.err) throw new Error(j.err); return j;
 }

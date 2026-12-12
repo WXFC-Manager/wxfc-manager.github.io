@@ -672,4 +672,64 @@ begin
 end $$;
 grant execute on function ledger(text,int) to anon, authenticated;
 
+-- ───── 아이폰(웹) 폰 알림: 홈 화면 앱의 웹 푸시 구독 · GitHub 자동 실행이 5분마다 보냄 ─────
+create table if not exists push_subs(
+ id bigint generated always as identity primary key, member_id bigint references members(id) on delete cascade,
+ endpoint text unique not null, p256dh text not null, auth text not null, ua text default '',
+ last_id bigint default 0, created_at timestamptz default now());
+alter table push_subs enable row level security;
+
+-- 회원용: 공개키 받기 · 구독 저장 · 해제
+create or replace function webpush(p_token text, p_action text, p_d jsonb default '{}') returns jsonb
+language plpgsql security definer set search_path=public, extensions as $$
+declare me members;
+begin
+ if p_action = 'pub' then return jsonb_build_object('pub', (select v->>'pub' from config where k='vapid')); end if;
+ select m.* into me from sessions s join members m on m.id = s.member_id
+ where s.token::text = p_token and m.approved and s.created_at > now() - interval '180 days';
+ if me.id is null then return jsonb_build_object('err','다시 로그인해 주세요','auth',true); end if;
+ if p_action = 'sub' then
+ if coalesce(p_d->>'endpoint','') !~ '^https://[^[:space:]"<>]+$' or length(p_d->>'endpoint') not between 20 and 900 or coalesce(p_d->>'p256dh','') !~ '^[A-Za-z0-9_=-]{40,200}$' or coalesce(p_d->>'auth','') !~ '^[A-Za-z0-9_=-]{8,60}$'
+ then return _err('알림 등록 정보가 올바르지 않습니다'); end if;
+ delete from push_subs where member_id = me.id and endpoint <> p_d->>'endpoint' and ua = left(coalesce(p_d->>'ua',''),200);
+ insert into push_subs(member_id, endpoint, p256dh, auth, ua, last_id)
+ values(me.id, p_d->>'endpoint', p_d->>'p256dh', p_d->>'auth', left(coalesce(p_d->>'ua',''),200), coalesce((select max(id) from notis where to_id=me.id),0))
+ on conflict(endpoint) do update set member_id=excluded.member_id, p256dh=excluded.p256dh, auth=excluded.auth;
+ return jsonb_build_object('ok',true);
+ elsif p_action = 'unsub' then
+ delete from push_subs where member_id = me.id and endpoint = p_d->>'endpoint';
+ return jsonb_build_object('ok',true);
+ elsif p_action = 'has' then
+ return jsonb_build_object('on', exists(select 1 from push_subs where member_id=me.id and endpoint = p_d->>'endpoint'));
+ end if;
+ return _err('알 수 없는 요청');
+end $$;
+grant execute on function webpush(text,text,jsonb) to anon, authenticated;
+
+-- 보내는 쪽(GitHub 자동 실행, 동기화 키로 확인): 열쇠 저장 · 보낼 알림 가져오기 · 보낸 표시
+create or replace function webpush_work(p_key text, p_action text, p_d jsonb default '{}') returns jsonb
+language plpgsql security definer set search_path=public, extensions as $$
+declare h text;
+begin
+ select v->>'hash' into h from config where k='sync_key';
+ if h is null or length(coalesce(p_key,'')) < 24 or encode(digest(p_key,'sha256'),'hex') <> h then return jsonb_build_object('err','동기화 키가 맞지 않습니다'); end if;
+ if p_action = 'keys' then
+ if not exists(select 1 from config where k='vapid') and coalesce(p_d->>'pub','') ~ '^[A-Za-z0-9_-]{80,100}$' and coalesce(p_d->>'priv','') ~ '^[A-Za-z0-9_-]{40,50}$' then
+ insert into config values('vapid', jsonb_build_object('pub', p_d->>'pub', 'priv', p_d->>'priv', 'at', now())); end if;
+ return (select jsonb_build_object('pub', v->>'pub', 'priv', v->>'priv') from config where k='vapid');
+ elsif p_action = 'pending' then
+ return coalesce((select jsonb_agg(jsonb_build_object('id', s.id, 'endpoint', s.endpoint, 'p256dh', s.p256dh, 'auth', s.auth,
+ 'max', (select max(n.id) from notis n where n.to_id = s.member_id),
+ 'items', coalesce((select jsonb_agg(jsonb_build_object('id', n.id, 'title', n.title, 'body', n.body, 'link', n.link) order by n.id)
+ from (select * from notis n where n.to_id = s.member_id and n.id > s.last_id and n.created_at > now() - interval '1 day' order by n.id desc limit 5) n), '[]'::jsonb)))
+ from push_subs s where exists(select 1 from notis n where n.to_id = s.member_id and n.id > s.last_id)), '[]'::jsonb);
+ elsif p_action = 'done' then
+ update push_subs s set last_id = greatest(s.last_id, (x->>'last')::bigint) from jsonb_array_elements(coalesce(p_d->'sent','[]')) x where s.id = (x->>'id')::bigint;
+ delete from push_subs where id in (select (g#>>'{}')::bigint from jsonb_array_elements(coalesce(p_d->'gone','[]')) g);
+ return jsonb_build_object('ok', true);
+ end if;
+ return jsonb_build_object('err','알 수 없는 요청');
+end $$;
+grant execute on function webpush_work(text,text,jsonb) to anon, authenticated;
+
 select '1/2 설치 완료 — 이어서 setup2.sql 실행' as result;

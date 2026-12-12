@@ -11,6 +11,8 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="WXFC">
 <link rel="icon" href="img/logo.svg">
+<link rel="apple-touch-icon" href="img/icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
 <style>
 :root{--navy:#191F28;--red:#D9141F;--red2:#FFECEC;--green:#0E7A3D;--bg:#F2F4F6;--card:#fff;--ink:#191F28;--ink2:#4E5968;--sub:#636E7B;--line:#F2F4F6;--soft:#F2F4F6}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -240,7 +242,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WXFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612121429';
+const APPVER = '202612121446';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -476,6 +478,40 @@ async function rideOpen(mid, edit){
   if(!v) return;
   await rideApi('open', { match_id: mid, depart: v[0].trim(), seats: +v[1], areas: v[2].split(/[,，、]/).map(x => x.trim()).filter(Boolean) });
   toast(edit ? '바꿨어요' : '운행을 켰어요 · 회원들에게 차가 보여요'); carpool(mid) }
+// ───── 아이폰(웹) 폰 알림: 홈 화면 앱 + 웹 푸시 (보내기는 GitHub 자동 실행이 5분마다) ─────
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform == 'MacIntel' && navigator.maxTouchPoints > 1);
+const STANDALONE = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+const PUSH_OK = !window.WXFCApp && !/Android/i.test(navigator.userAgent) && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const b64u = s => { const r = atob((s + '='.repeat((4 - s.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(r, c => c.charCodeAt(0)) };
+async function webpushApi(action, d = {}){ const r = await rpc('webpush', { p_token: TOKEN || '', p_action: action, p_d: d }); if(r && r.err){ toast(r.err); throw new Error(r.err) } return r }
+if('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if(e.data && e.data.go) location.hash = e.data.go });
+async function pushSave(sub){ const j = sub.toJSON(); await webpushApi('sub', { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, ua: navigator.userAgent.slice(0, 200) }) }
+async function pushOn(){
+  const perm = await Notification.requestPermission();
+  if(perm != 'granted') return toast('알림이 허용되지 않았어요. 아이폰 설정 → 알림 → WXFC에서 허용해 주세요');
+  try {
+    const k = await webpushApi('pub'); if(!k.pub) return toast('알림 준비 중이에요. 5분쯤 뒤에 다시 눌러 주세요');
+    const reg = await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if(!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(k.pub) });
+    await pushSave(sub); toast('이 기기에서 폰 알림을 받아요 (최대 5~10분 늦게 올 수 있어요)'); pushBox();
+  } catch(e){ toast('알림을 켜지 못했어요. 홈 화면 아이콘으로 열었는지 확인해 주세요') }
+}
+async function pushOff(){
+  try { const reg = await navigator.serviceWorker.getRegistration(), sub = reg && await reg.pushManager.getSubscription();
+    if(sub){ await webpushApi('unsub', { endpoint: sub.endpoint }); await sub.unsubscribe() } toast('이 기기 폰 알림을 껐어요'); pushBox() } catch(_){}
+}
+async function pushBox(){
+  const box = $('#pushbox'); if(!box) return;
+  let on = false;
+  try { const reg = await navigator.serviceWorker.getRegistration(), sub = reg && await reg.pushManager.getSubscription();
+    if(sub && Notification.permission == 'granted'){ on = true; const h = await webpushApi('has', { endpoint: sub.endpoint }); if(!h.on) await pushSave(sub) } } catch(_){}
+  if(!$('#pushbox')) return;
+  box.innerHTML = on ? `<div style="display:flex;align-items:center;gap:8px"><b class="grow" style="color:#0E7A3D">✓ 이 기기 폰 알림 켜짐</b><button class="btn b-ghost sm" style="width:auto;margin:0" onclick="pushOff()">끄기</button></div>
+      <div class="hint" style="margin-top:6px">새 알림이 5~10분 안에 잠금화면으로 와요. 안 오면 아이폰 설정 → 알림 → WXFC가 켜져 있는지 확인하세요.</div>`
+    : `<b>${IOS ? '아이폰' : '이 기기'} 폰 알림 받기</b><div class="hint" style="margin-top:4px">켜 두면 앱을 닫아도 잠금화면으로 알림이 와요 (5~10분 늦을 수 있어요).</div>
+      <button class="btn" style="margin-top:8px" onclick="pushOn()">🔔 폰 알림 켜기</button>`;
+}
 async function rideApi(action, d = {}){
   const r = await rpc('ride', { p_token: TOKEN || '', p_action: action, p_d: d });
   if(r && r.err){ if(r.auth) logout(true); toast(r.err); throw new Error(r.err) }
@@ -644,6 +680,7 @@ async function home(){
         <div class="sub">${W[new Date(nx.starts_at).getDay()]}요일 ${fdt(nx.starts_at).slice(11)} · ${esc(nx.venue || '구장 미정')}</div></div></a>`, '<a class="link" style="color:#636E7B" href="#/matches">일정 ›</a>') : ''}
     ${h.notices && h.notices.length ? card('공지', h.notices.map(nRow).join(''), `<a class="link" style="color:#636E7B" href="#/notices">전체 ›</a>`) : ''}
     ${h.polls.length ? card('투표', h.polls.map(v => `<a class="it" href="#/vote/${v.id}"><div class="grow"><div style="font-weight:700">${esc(v.title)}</div>${v.deadline ? `<div class="sub">${mdhm(v.deadline)}까지</div>` : ''}</div>${v.voted ? '<span class="pill ok">✓ 투표함</span>' : '<span class="pill">투표하기</span>'}</a>`).join('')) : ''}
+    ${PUSH_OK && IOS && STANDALONE && Notification.permission == 'default' ? `<a class="card" href="#/me/noti" style="display:flex;align-items:center;gap:12px;background:#EAF2FF"><span class="grow"><b>🔔 아이폰 폰 알림 켜기</b><div class="sub" style="margin:2px 0 0;color:#23406B">앱을 닫아도 출책·공지 알림을 받아요</div></span><span class="link">›</span></a>` : ''}
     <div class="qgrid">${Q.map(([i, t, u]) => `<a class="q" href="${u}"><b>${ico(i)}</b>${t}</a>`).join('')}</div>
     <div class="card" style="display:flex;align-items:center;gap:12px"><div class="grow"><div class="sub" style="font-size:15px;margin:0">축구회 잔액</div>
       <div style="font-size:28px;font-weight:800;letter-spacing:-.5px">${yen(h.income - h.spend)}</div><div class="sub">이번 달 지출 ${yen(h.month_spend)}</div></div>
@@ -1707,7 +1744,12 @@ async function mePage(sec){
           ${okN ? '' : `<div class="hint" style="margin-top:6px;color:#7A0A14">· 알림 권한이 꺼져 있어요</div><button class="btn" style="margin-top:6px" onclick="WXFCApp.openSettings('noti')">알림 켜기</button>`}
           ${okB ? '' : `<div class="hint" style="margin-top:6px;color:#7A0A14">· 절전 때문에 화면이 꺼지면 알림 확인이 멈춰요</div><button class="btn" style="margin-top:6px" onclick="WXFCApp.openSettings('battery')">절전 예외로 설정 (허용)</button>`}
           <div class="hint" style="margin-top:8px;color:#7A0A14">삼성폰은 설정 → 애플리케이션 → WXFC → 배터리 → <b>제한 없음</b>도 함께 골라 주세요. 바꾼 뒤 이 화면을 다시 열면 확인돼요.</div></div>`;
-    V(back + chk + card('알림', '<div id="nl"></div>'));
+    const pchk = window.WXFCApp ? '' : IOS && !STANDALONE ? `<div class="card" style="background:#EAF2FF"><b>아이폰으로 폰 알림 받기</b>
+        <ol style="margin:8px 0 0;padding-left:20px;line-height:1.8;font-size:14px;color:#23406B"><li><b>Safari</b>로 이 사이트를 엽니다 (위챗·크롬 안 됨)</li><li>아래 <b>공유 버튼</b> → <b>'홈 화면에 추가'</b> → 추가</li><li>홈 화면의 <b>WXFC 아이콘</b>으로 열어 로그인</li><li><b>[내정보] → [알림]</b>에서 <b>[폰 알림 켜기]</b> → 허용</li></ol>
+        <div class="hint" style="margin-top:6px;color:#23406B">iOS 16.4 이상에서 됩니다.</div></div>`
+      : PUSH_OK ? '<div class="card" id="pushbox"></div>' : '';
+    V(back + chk + pchk + card('알림', '<div id="nl"></div>'));
+    if($('#pushbox')) pushBox();
     const drawN = () => {
       $('#nl').innerHTML = (r.notis.slice(np * PER, np * PER + PER).map(notiRow).join('') || empty('알림이 없습니다'))
         + (pages > 1 ? `<div style="display:flex;align-items:center;justify-content:space-between;margin-top:10px">

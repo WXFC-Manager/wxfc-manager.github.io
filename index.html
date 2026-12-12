@@ -238,7 +238,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WXFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612121237';
+const APPVER = '202612121329';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -533,7 +533,8 @@ function loginView(mode = 'login'){
 
 // ───── 공통: 회비 상태 표시 ─────
 const dueTag = st => st == '연납' ? '<span class="tag t-done">연회비 완납</span>' : st == '납부' ? '<span class="tag t-done">납부 완료</span>'
-  : st == '면제' || st == '면제대상' ? '<span class="tag t-ok">면제</span>' : st == '일시중단' ? '<span class="tag t-wait">일시중단</span>' : '<span class="tag t-no">미납</span>';
+  : st == '면제' || st == '면제대상' ? '<span class="tag t-ok">면제</span>' : st == '일시중단' ? '<span class="tag t-wait">일시중단</span>'
+  : st == '미납' ? '<span class="tag t-no">미납</span>' : '<span class="tag">해당없음</span>';
 function myDuesHtml(md, extra = ''){
   const z = typeof LANG != 'undefined' && LANG == 'zh', now = new Date(), cy = now.getFullYear(), cm = now.getMonth() + 1;
   const C = { 납부:['#DFF3E3','#1B5E20','✓'], 연납:['#DFF3E3','#1B5E20', z ? '年缴' : '연납'], 면제:['var(--soft)','#5F6B7A', z ? '免' : '면제'], 면제대상:['var(--soft)','#5F6B7A', z ? '免' : '면제'],
@@ -582,7 +583,7 @@ async function home(){
     <div class="card" style="display:flex;align-items:center;gap:12px"><div class="grow"><div class="sub" style="font-size:15px;margin:0">축구회 잔액</div>
       <div style="font-size:28px;font-weight:800;letter-spacing:-.5px">${yen(h.income - h.spend)}</div><div class="sub">이번 달 지출 ${yen(h.month_spend)}</div></div>
       <a class="btn b-ghost sm" href="#/report">결산 보기</a></div>
-    ${h.dues_amount > 0 ? `<a class="card" href="#/dues" style="display:flex;align-items:center;gap:12px"><div class="grow"><div class="sub" style="margin:0">이번 달 내 회비</div><div style="font-weight:800;font-size:18px">${yen(h.dues_amount)}</div></div>${dueTag(h.mydue)}</a>` : ''}`);
+    ${h.dues_amount > 0 && h.mydue && h.mydue != '해당없음' ? `<a class="card" href="#/dues" style="display:flex;align-items:center;gap:12px"><div class="grow"><div class="sub" style="margin:0">이번 달 내 회비</div><div style="font-weight:800;font-size:18px">${yen(h.dues_amount)}</div></div>${dueTag(h.mydue)}</a>` : ''}`);
 }
 
 // ───── 결제 ─────

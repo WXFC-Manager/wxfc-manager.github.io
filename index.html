@@ -242,7 +242,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WXFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612121446';
+const APPVER = '202612121453';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -512,6 +512,22 @@ async function pushBox(){
     : `<b>${IOS ? '아이폰' : '이 기기'} 폰 알림 받기</b><div class="hint" style="margin-top:4px">켜 두면 앱을 닫아도 잠금화면으로 알림이 와요 (5~10분 늦을 수 있어요).</div>
       <button class="btn" style="margin-top:8px" onclick="pushOn()">🔔 폰 알림 켜기</button>`;
 }
+// 아이폰 Safari·위챗으로 들어오면 '홈 화면에 추가' 안내를 화면 아래에 자동으로 (하루 한 번, 닫으면 숨김)
+function a2hsHint(){
+  if(!IOS || STANDALONE || window.WXFCApp || !TOKEN || $('#a2hs')) return;
+  try { if(+localStorage.getItem('a2hs_hide') > Date.now()) return } catch(_){}
+  const wx = /MicroMessenger/i.test(navigator.userAgent), safari = /Safari/i.test(navigator.userAgent) && !/CriOS|FxiOS|EdgiOS/i.test(navigator.userAgent);
+  const d = document.createElement('div'); d.id = 'a2hs';
+  d.style.cssText = 'position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:60;background:#191F28;color:#fff;border-radius:18px;padding:16px 16px 14px;box-shadow:0 8px 28px rgba(0,0,0,.28);font-size:14px;line-height:1.6';
+  d.innerHTML = `<div style="display:flex;align-items:flex-start;gap:10px"><img src="img/icon-180.png" alt="" style="width:44px;height:44px;border-radius:11px;flex:none">
+    <div class="grow"><b style="font-size:15px">홈 화면에 추가하면 폰 알림을 받아요</b><div style="margin-top:4px;color:#D1D6DB">${wx ? '① 오른쪽 위 <b style="color:#fff">···</b> → <b style="color:#fff">Safari로 열기</b><br>② Safari 아래 <b style="color:#fff">공유 버튼 ⬆︎</b> → <b style="color:#fff">홈 화면에 추가</b>'
+      : safari ? '아래 가운데 <b style="color:#fff">공유 버튼 ⬆︎</b> → <b style="color:#fff">홈 화면에 추가</b> → 추가<br>그다음 홈 화면의 WXFC 아이콘으로 열어 주세요.'
+      : '<b style="color:#fff">Safari</b>로 이 사이트를 연 뒤, 공유 버튼 ⬆︎ → <b style="color:#fff">홈 화면에 추가</b>'}</div></div>
+    <button aria-label="닫기" style="background:none;border:0;color:#AEB5BE;font-size:22px;line-height:1;padding:0 2px;cursor:pointer">×</button></div>
+    ${safari && !wx ? '<div style="position:absolute;left:50%;bottom:-9px;width:18px;height:18px;background:#191F28;transform:translateX(-50%) rotate(45deg)"></div>' : ''}`;
+  d.querySelector('button').onclick = () => { d.remove(); try { localStorage.setItem('a2hs_hide', Date.now() + 86400e3) } catch(_){} };
+  document.body.appendChild(d);
+}
 async function rideApi(action, d = {}){
   const r = await rpc('ride', { p_token: TOKEN || '', p_action: action, p_d: d });
   if(r && r.err){ if(r.auth) logout(true); toast(r.err); throw new Error(r.err) }
@@ -686,6 +702,7 @@ async function home(){
       <div style="font-size:28px;font-weight:800;letter-spacing:-.5px">${yen(h.income - h.spend)}</div><div class="sub">이번 달 지출 ${yen(h.month_spend)}</div></div>
       <a class="btn b-ghost sm" href="#/report">결산 보기</a></div>
     ${h.dues_amount > 0 && h.mydue && h.mydue != '해당없음' ? `<a class="card" href="#/dues" style="display:flex;align-items:center;gap:12px"><div class="grow"><div class="sub" style="margin:0">이번 달 내 회비</div><div style="font-weight:800;font-size:18px">${yen(h.dues_amount)}</div></div>${dueTag(h.mydue)}</a>` : ''}`);
+  a2hsHint();
 }
 
 // ───── 결제 ─────

@@ -650,4 +650,26 @@ begin
 end $$;
 grant execute on function ride(text,text,jsonb) to anon, authenticated;
 
+-- 엑셀 장부(기존 양식) 내려받기용 데이터: 그 해 지급완료 내역 · 회비 기록 · 회원
+create or replace function ledger(p_token text, p_year int) returns jsonb
+language plpgsql security definer set search_path=public, extensions as $$
+declare me members; s timestamptz; e timestamptz;
+begin
+ select m.* into me from sessions x join members m on m.id = x.member_id
+ where x.token::text = p_token and m.approved and x.created_at > now() - interval '180 days';
+ if me.id is null then return jsonb_build_object('err','다시 로그인해 주세요','auth',true); end if;
+ if me.role = '게스트' then return _err('게스트는 이용할 수 없습니다'); end if;
+ s := make_timestamptz(p_year,1,1,0,0,0,'Asia/Shanghai'); e := make_timestamptz(p_year+1,1,1,0,0,0,'Asia/Shanghai');
+ return jsonb_build_object('year', p_year,
+ 'fee', coalesce((select (v->>'amount')::numeric from config where k='dues'),0),
+ 'carry', coalesce((select sum(case when type='수입' then amount else -amount end) from pays where status='지급완료' and paid_at < s),0),
+ 'pays', coalesce((select jsonb_agg(jsonb_build_object('type',type,'title',title,'category',category,'amount',amount,'reason',coalesce(reason,''),'who',coalesce(who,''),
+ 't', to_char(paid_at at time zone 'Asia/Shanghai','YYYY-MM-DD HH24:MI')) order by paid_at, id)
+ from pays where status='지급완료' and paid_at >= s and paid_at < e),'[]'::jsonb),
+ 'members', coalesce((select jsonb_agg(jsonb_build_object('id',id,'name',name,'role',role,'back_no',back_no,'size',size,'birth',birth,'left_at',left_at,'joined_on',joined_on) order by id)
+ from members where approved and not coalesce(dev,false) and (left_at is null or left_at >= make_date(p_year,1,1))),'[]'::jsonb),
+ 'dues', coalesce((select jsonb_agg(jsonb_build_object('mid',member_id,'ym',ym,'status',status,'amount',amount)) from dues where ym like p_year||'%'),'[]'::jsonb));
+end $$;
+grant execute on function ledger(text,int) to anon, authenticated;
+
 select '1/2 설치 완료 — 이어서 setup2.sql 실행' as result;

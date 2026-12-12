@@ -34,7 +34,7 @@ public class MainActivity extends Activity {
   private static final Pattern TOKEN = Pattern.compile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
   private static final Pattern LINK = Pattern.compile("^#/[A-Za-z0-9/_-]{0,64}$");
   // 받을 수 있는 파일 이름: WXFC_로 시작, .csv 또는 .json 만
-  private static final Pattern FNAME = Pattern.compile("^WXFC_[\\p{L}\\p{N}._-]{1,80}\\.(csv|json)$");
+  private static final Pattern FNAME = Pattern.compile("^WXFC_[\\p{L}\\p{N}._-]{1,80}\\.(csv|json|xlsx)$");
   private WebView web;
   private ValueCallback<Uri[]> fileCb;
   private volatile String curUrl = "";
@@ -198,6 +198,30 @@ public class MainActivity extends Activity {
     }
 
     /** 백업(.json)·엑셀(.csv)을 휴대폰 '다운로드/WXFC' 폴더에 저장하고 보내기 창을 띄움. 우리 사이트에서 온 호출만 받습니다. */
+    /** 엑셀(.xlsx) 같은 이진 파일: base64 로 받아 내려받기/WXFC 폴더에 저장 */
+    @JavascriptInterface public boolean saveBase64(String name, String b64) {
+      if (!isOurs(Uri.parse(curUrl)) || name == null || b64 == null || !FNAME.matcher(name).matches() || b64.length() > 40_000_000) return false;
+      if (Build.VERSION.SDK_INT < 29) {
+        runOnUiThread(() -> Toast.makeText(MainActivity.this, "안드로이드 10 이상에서만 앱 저장이 됩니다. 브라우저에서 받아 주세요", Toast.LENGTH_LONG).show());
+        return false;
+      }
+      try {
+        byte[] data = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
+        ContentValues v = new ContentValues();
+        v.put(MediaStore.Downloads.DISPLAY_NAME, name);
+        v.put(MediaStore.Downloads.MIME_TYPE, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        v.put(MediaStore.Downloads.RELATIVE_PATH, "Download/WXFC");
+        Uri u = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+        if (u == null) throw new Exception("insert");
+        try (OutputStream o = getContentResolver().openOutputStream(u)) { o.write(data); }
+        runOnUiThread(() -> Toast.makeText(MainActivity.this, "내려받기/WXFC 폴더에 저장했습니다: " + name, Toast.LENGTH_LONG).show());
+        return true;
+      } catch (Exception e) {
+        runOnUiThread(() -> Toast.makeText(MainActivity.this, "저장하지 못했습니다", Toast.LENGTH_SHORT).show());
+        return false;
+      }
+    }
+
     @JavascriptInterface public boolean saveFile(String name, String text) {
       if (!isOurs(Uri.parse(curUrl)) || name == null || text == null || !FNAME.matcher(name).matches() || text.length() > 30_000_000) return false;
       String mime = name.endsWith(".csv") ? "text/csv" : "application/json";

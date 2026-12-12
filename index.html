@@ -240,7 +240,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WXFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612121340';
+const APPVER = '202612121429';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -355,6 +355,14 @@ const tag = s => `<span class="tag t-${CLS[s]||'wait'}">${esc(s)}</span>`;
 const fdt = s => { if(!s) return ''; const d = new Date(s); const p = n => String(n).padStart(2,'0');
   return `${d.getFullYear()}.${p(d.getMonth()+1)}.${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}` };
 // 파일 받기: 운영진 앱(WXFC 앱) 안이면 앱이 휴대폰 '다운로드/WXFC'에 저장, 아니면 브라우저 다운로드
+// 엑셀 같은 이진 파일 저장 (알림 앱 안에서는 앱이 내려받기 폴더에 저장)
+function saveBin(name, bytes, mime){
+  if(window.WXFCApp && WXFCApp.saveBase64){ try { let b = ''; for(let i = 0; i < bytes.length; i += 0x8000) b += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    if(WXFCApp.saveBase64(name, btoa(b))) return } catch(e){} }
+  else if(window.WXFCApp){ toast('알림 앱을 새 버전으로 바꾸거나, 브라우저에서 받아 주세요'); return }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([bytes], { type: mime })); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  if(/MicroMessenger/i.test(navigator.userAgent)) toast('위챗 안에서는 저장이 안 될 수 있어요. 브라우저에서 열어 주세요');
+}
 function saveFile(name, text, mime){
   if(window.WXFCApp && WXFCApp.saveFile){ try { if(WXFCApp.saveFile(name, text)) return } catch(e){} }
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: mime })); a.download = name; a.click();
@@ -1197,6 +1205,7 @@ async function reportPage(){
         <td><div style="height:8px;margin-left:10px;background:var(--soft);border-radius:99px"><div style="height:100%;width:${Math.round(m.out*100/maxM)}%;background:var(--ink);border-radius:99px"></div></div></td></tr>`).join('')}</table>
       <div class="hint" style="margin-top:8px">월을 누르면 그 달 내역을 볼 수 있습니다.</div>`) : ''}
     ${card(`${per} 내역 (${r.list.length}건)`, r.list.map(p => `<a class="it" href="#/pay/${p.id}"><div class="grow">${p.type=='수입'?'':''}${esc(p.title)}<div class="sub">${esc(p.category)} · ${fdt(p.t)}</div></div><span class="amt" style="color:${p.type=='수입'?'var(--green)':'inherit'}">${p.type=='수입'?'+':'-'}${yen(p.amount)}</span></a>`).join('') || empty('내역이 없습니다'))}
+    ${RM ? '' : `<button class="btn" id="rx">📒 ${r.year}년 엑셀 장부 내려받기 (기존 양식)</button><div class="hint" style="margin:6px 2px 0">연간결산 · 회비 · 1~12월 지출입 시트가 기존 지출입내역서 모양으로 들어가요.</div>`}
     <button class="btn b-ghost" id="rc">이 기간 내역 엑셀(CSV) 내려받기</button>
     <button class="btn" onclick="share(window._sh)">결산 요약 복사 (위챗에 공유)</button>
     <div class="hint" style="margin-top:10px">지급완료된 건만, 지급한 날짜 기준으로 계산합니다. 전기 이월 = 이 기간 이전까지의 잔액.</div>`);
@@ -1206,6 +1215,14 @@ async function reportPage(){
       + `\n💰 회비 수입 ${yen(((r.icats || []).find(c => c.cat == '회비') || {}).amt || 0)} · 연납 ${(du.yearly || []).length}명 · 월납 ${(du.monthly || []).length}명 · 면제 ${(du.exempt || []).length}명`
       + (dn.length ? `\n🙏 찬조 ${yen(dn.reduce((a, x) => a + +x.total, 0))}\n` + dn.map(x => `· ${x.who} ${yen(x.total)}`).join('\n') : '') }
   $('#ry').onchange = e => { RY = +e.target.value; reportPage() };
+  if($('#rx')) $('#rx').onclick = async e => {
+    e.target.disabled = true;
+    try {
+      if(!window.ledgerXlsx) await new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'ledger.js?v=' + APPVER; sc.onload = ok; sc.onerror = no; document.head.appendChild(sc) });
+      const L = await rpc('ledger', { p_token: TOKEN || '', p_year: r.year }); if(L && L.err){ toast(L.err); return }
+      saveBin(`WXFC_${r.year}년_지출입내역서.xlsx`, ledgerXlsx(L, r), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); toast('엑셀 장부를 만들었어요');
+    } catch(_){ toast('엑셀을 만들지 못했어요. 잠시 후 다시 시도하세요') } finally { e.target.disabled = false }
+  };
   $('#rc').onclick = () => {
     const rows = [['구분','제목','항목','금액','신청자','지급일'], ...r.list.map(p => [p.type, p.title, p.category, p.amount, p.applicant, fdt(p.t)]),
       [], ['전기 이월','','',r.carry], ['기간 수입','','',r.income], ['기간 지출','','',r.spend], ['기말 잔액','','',end]];

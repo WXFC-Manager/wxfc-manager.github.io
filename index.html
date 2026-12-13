@@ -242,7 +242,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WXFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612121453';
+const APPVER = '202612130954';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -265,6 +265,7 @@ const IC = {
   chev:'<path d="M9 5l7 7-7 7"/>', user:'<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>', whistle:'<circle cx="9" cy="14" r="5"/><path d="M12 10l8-4v4l-6 2"/>',
   pin:'<path d="M12 4v11M7 10l5 5 5-5M4 19h16"/>', pout:'<path d="M12 20V9M7 14l5-5 5 5M4 5h16"/>',
   cake:'<path d="M4 21h16v-8a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2z"/><path d="M4 16c2 1 4 1 5.3 0s2.7-1 4 0 4 1 6.7-.5M12 11V7"/><path d="M12 3.5c.8 1 .8 2 0 2.6-.8-.6-.8-1.6 0-2.6z"/>',
+  box:'<path d="M3 7l9-4 9 4v10l-9 4-9-4z"/><path d="M3 7l9 4 9-4M12 11v10"/>',
   car:'<path d="M5 16V11l2-5h10l2 5v5"/><path d="M3 16h18v3H3z"/><circle cx="7.5" cy="16.5" r="1.5"/><circle cx="16.5" cy="16.5" r="1.5"/><path d="M5 11h14"/>',
   shirt:'<path d="M8 4l-5 3 2 4 3-1.5V20h8V9.5L19 11l2-4-5-3c-.5 1.5-2 2.5-4 2.5S8.5 5.5 8 4z"/>',
   gear:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>'
@@ -1437,6 +1438,63 @@ async function oppPage(id){
 async function oppRename(id, n){ const v = await ask('팀 이름 변경', { inputs:[{ value:n }], msg:'이 팀과의 경기 기록에도 새 이름이 적용돼요.', ok:'변경' }); if(!v || !v.trim() || v.trim() == n) return; await api('oppSave', { id, name:v.trim() }); toast('바꿨어요'); oppPage(id) }
 async function oppDel(id, n){ if(!await ask(n + ' 팀을 지울까요?', { msg:'공략 메모와 회원 의견도 함께 지워져요. 경기 기록은 남아요.', ok:'삭제', danger:true })) return; await api('oppDel', { id }); toast('지웠어요'); location.replace('#/opps') }
 async function oppNoteDel(nid, id){ if(!await ask('이 의견을 지울까요?', { ok:'지우기', danger:true })) return; await api('oppNoteDel', { id:nid }); oppPage(id) }
+// 총무 업무 · 용품 현황 (모든 회원 보기, 회장·총무 수정) + 신입 지급품 체크
+async function opsApi(action, d = {}){ const r = await rpc('ops', { p_token: TOKEN || '', p_action: action, p_d: d }); if(r && r.err){ toast(r.err); throw new Error(r.err) } return r }
+function guideHtml(t){
+  let h = '', ol = false, ul = false; const close = () => { if(ol){ h += '</ol>'; ol = false } if(ul){ h += '</ul>'; ul = false } };
+  String(t || '').split('\n').forEach(l => { l = l.trim(); if(!l) return;
+    if(l.startsWith('## ')){ close(); h += `<div style="font-weight:800;margin:14px 0 4px">${esc(l.slice(3))}</div>` }
+    else if(/^\d+\.\s/.test(l)){ if(ul){ h += '</ul>'; ul = false } if(!ol){ h += '<ol style="margin:0;padding-left:20px;line-height:1.75">'; ol = true } h += `<li>${esc(l.replace(/^\d+\.\s/, ''))}</li>` }
+    else if(l.startsWith('- ')){ if(ol){ h += '</ol>'; ol = false } if(!ul){ h += '<ul style="margin:0;padding-left:20px;line-height:1.75">'; ul = true } h += `<li>${esc(l.slice(2))}</li>` }
+    else { close(); h += `<div style="line-height:1.75">${esc(l)}</div>` } });
+  close(); return h.replace(/^<div style="font-weight:800;margin:14px/, '<div style="font-weight:800;margin:0');
+}
+let OPS_EDIT = false;
+async function opsPage(){
+  const r = await opsApi('get'), c = r.cfg || {}, items = c.items || [], links = c.links || [], kit = c.kit || [];
+  const short = items.filter(i => +i.have < +i.base);
+  if(OPS_EDIT && r.can){
+    V(`<div class="hero"><h1 class="ht" style="font-size:23px;margin:0">총무 업무 수정</h1><div class="hs" style="margin-top:4px">빈 칸으로 두면 그 줄은 지워져요</div></div>
+      ${card('용품 현황', `<div id="oi">${[...items, {}, {}].map(i => `<div class="oir" style="display:flex;gap:6px;margin-bottom:6px"><input data-k="name" value="${esc(i.name || '')}" placeholder="품목" style="margin:0;flex:2;min-width:0">
+        <input data-k="base" type="number" inputmode="numeric" value="${i.base ?? ''}" placeholder="기준" aria-label="기준 수량" style="margin:0;width:58px"><input data-k="have" type="number" inputmode="numeric" value="${i.have ?? ''}" placeholder="보유" aria-label="보유 수량" style="margin:0;width:58px"></div>
+        <input data-k="note" value="${esc(i.note || '')}" placeholder="메모 (선택)" style="margin:0 0 12px">`).join('')}</div>
+        <button type="button" class="btn b-ghost sm" style="width:auto" onclick="opsAddRow('oi')">+ 품목 추가</button>`)}
+      ${card('구매처', `<div id="ol2">${[...links, {}].map(l => `<div class="olr"><input data-k="name" value="${esc(l.name || '')}" placeholder="이름 (예: 신가드)" style="margin:0 0 6px"><input data-k="url" value="${esc(l.url || '')}" placeholder="https://e.tb.cn/..." style="margin:0 0 12px"></div>`).join('')}</div>
+        <div class="hint">타오바오 공유 글을 통째로 붙여도 링크만 골라 저장해요.</div><button type="button" class="btn b-ghost sm" style="width:auto;margin-top:8px" onclick="opsAddRow('ol2')">+ 구매처 추가</button>`)}
+      ${card('신입 지급품', `<input id="okit" value="${esc(kit.join(', '))}" placeholder="유니폼, 신가드, 신가드 스타킹, 양말 2켤레"><div class="hint" style="margin-top:6px">쉼표로 구분 · 신입이 승인되면 이 목록이 총무에게 알림으로 가요.</div>`)}
+      ${card('업무 안내', `<textarea id="ogd" rows="14" style="font-size:14px;line-height:1.6">${esc(c.guide || '')}</textarea><div class="hint" style="margin-top:6px">'## 제목', '1. 순서', '- 항목' 으로 쓰면 보기 좋게 정리돼요.</div>`)}
+      <button class="btn" id="osave">저장</button><button class="btn b-ghost" onclick="OPS_EDIT=false;DIRTY=false;opsPage()">취소</button>`);
+    $('#osave').onclick = async e => {
+      const rows = (id, cls, keys) => [...$('#' + id).querySelectorAll('.' + cls)].map(el => Object.fromEntries(keys.map(k => [k, el.querySelector(`[data-k="${k}"]`).value.trim()])));
+      const it = []; const els = [...$('#oi').querySelectorAll('.oir')], notes = [...$('#oi').querySelectorAll('[data-k="note"]')];
+      els.forEach((el, i) => { const n = el.querySelector('[data-k="name"]').value.trim(); if(n) it.push({ name: n, base: +el.querySelector('[data-k="base"]').value || 0, have: +el.querySelector('[data-k="have"]').value || 0, note: notes[i].value.trim() }) });
+      const ln = rows('ol2', 'olr', ['name', 'url']).filter(l => l.name).map(l => ({ name: l.name, url: (l.url.match(/https:\/\/[^\s"<>]+/) || [''])[0] }));
+      e.target.disabled = true;
+      try { await opsApi('save', { items: it, links: ln, kit: $('#okit').value.split(/[,，、]/).map(x => x.trim()).filter(Boolean), guide: $('#ogd').value });
+        OPS_EDIT = false; DIRTY = false; toast('저장했어요'); opsPage() } catch(_){ e.target.disabled = false }
+    };
+    return;
+  }
+  const nb = r.newbies || [];
+  V(`<div class="hero"><h1 class="ht" style="font-size:23px;margin:0">총무 업무 · 용품</h1>
+      <div class="hs" style="margin-top:4px">${short.length ? `<b style="color:#B3101E">부족 ${short.length}개</b> · ` : ''}용품 ${items.length}종${c.by ? ` · ${esc(c.by)} 수정` : ''}</div>
+      ${r.can ? '<button class="btn b-ghost sm" style="width:auto;margin-top:10px" onclick="OPS_EDIT=true;opsPage()">수정</button>' : ''}</div>
+    ${nb.length ? card(`🎽 신입 지급 대기 (${nb.length}명)`, nb.map(m => `<div class="it" style="align-items:flex-start"><div class="grow"><b>${esc(m.name)}</b> <span class="sub" style="display:inline;margin:0">${m.joined_on ? esc(String(m.joined_on).slice(5).replace('-', '/')) + ' 가입' : ''}</span>
+        <div style="font-size:14px;line-height:1.7;margin-top:4px">${kit.map(k => `☐ ${esc(k)}${/유니폼/.test(k) ? ` <span class="sub" style="display:inline;margin:0">(상의 ${esc(m.size || '?')} / 하의 ${esc(m.size_bot || m.size || '?')}${m.back_no ? ', 등번호 ' + esc(m.back_no) : ''})</span>` : ''}`).join('<br>')}</div></div>
+        ${r.can ? `<button class="btn sm" style="width:auto;margin:0;flex:none" onclick="opsKit(${m.id},'${esc(m.name)}')">지급 완료</button>` : ''}</div>`).join('')) : ''}
+    ${card('용품 현황', `<div style="display:grid;grid-template-columns:1fr 52px 52px;gap:0;font-size:14px">
+        <div class="sub" style="margin:0;padding:0 0 6px">품목</div><div class="sub" style="margin:0;text-align:right">기준</div><div class="sub" style="margin:0;text-align:right">보유</div>
+        ${items.map(i => { const lack = +i.have < +i.base; return `<div style="padding:9px 0;border-top:1px solid var(--line)"><b>${esc(i.name)}</b>${lack ? ` <span class="tag t-no" style="font-size:11px">${+i.have ? (i.base - i.have) + '개 부족' : '없음'}</span>` : ''}${i.note ? `<div class="sub" style="margin:2px 0 0">${esc(i.note)}</div>` : ''}</div>
+          <div style="padding:9px 0;border-top:1px solid var(--line);text-align:right">${i.base}</div><div style="padding:9px 0;border-top:1px solid var(--line);text-align:right;font-weight:800;color:${lack ? '#B3101E' : 'inherit'}">${i.have}</div>` }).join('')}</div>`)}
+    ${card('구매처 (타오바오)', links.map(l => `<div class="it" style="padding:9px 0"><b class="grow">${esc(l.name)}</b><div class="row"><button class="btn b-ghost sm" style="width:auto;margin:0" onclick="copyText(${esc(JSON.stringify(l.url))})">링크 복사</button>
+        <a class="btn sm" style="width:auto;margin:0" href="${esc(l.url)}" target="_blank" rel="noopener">열기</a></div></div>`).join('') + '<div class="hint" style="margin-top:6px">링크를 복사해 타오바오 앱 검색창에 붙여 넣어도 열려요.</div>')}
+    ${card('신입 지급품', `<div style="font-size:14px;line-height:1.8">${kit.map(k => '· ' + esc(k)).join('<br>') || '없음'}</div><div class="hint" style="margin-top:6px">신입이 승인되면 총무에게 사이즈·등번호와 함께 알림이 가요.</div>`)}
+    ${card('업무 안내', `<div style="font-size:14px">${guideHtml(c.guide)}</div>
+        <div style="display:flex;gap:8px;margin-top:12px"><a class="btn b-ghost sm" style="width:auto;margin:0" href="#/report">결산 보기</a></div>`)}`);
+}
+function opsAddRow(id){ const box = $('#' + id); if(id == 'oi'){ box.insertAdjacentHTML('beforeend', `<div class="oir" style="display:flex;gap:6px;margin-bottom:6px"><input data-k="name" placeholder="품목" style="margin:0;flex:2;min-width:0"><input data-k="base" type="number" inputmode="numeric" placeholder="기준" aria-label="기준 수량" style="margin:0;width:58px"><input data-k="have" type="number" inputmode="numeric" placeholder="보유" aria-label="보유 수량" style="margin:0;width:58px"></div><input data-k="note" placeholder="메모 (선택)" style="margin:0 0 12px">`) }
+  else box.insertAdjacentHTML('beforeend', `<div class="olr"><input data-k="name" placeholder="이름" style="margin:0 0 6px"><input data-k="url" placeholder="https://e.tb.cn/..." style="margin:0 0 12px"></div>`) }
+async function opsKit(id, n){ if(!await ask(`${n}님 신입 지급품을 다 줬나요?`, { ok:'지급 완료' })) return; await opsApi('kit', { member_id: id }); toast('지급 완료로 표시했어요'); opsPage() }
 // 연간 출석 순위 (그 해 지난 경기 중 '참석' 출책 횟수 · 공동 순위)
 let RKY = null;
 async function attendRank(){
@@ -1700,7 +1758,8 @@ async function org(){
   const staff = r.users.filter(u => ORD.includes(u.role) || u.position).sort((a,b) => rank(a) - rank(b));
   const mem = r.users.filter(u => !staff.includes(u) && u.role != '게스트'), guests = r.users.filter(u => u.role == '게스트' && !u.position);
   const R = r.rules;
-  V(`<a class="card" href="#/rules" style="display:flex;align-items:center;gap:12px;text-decoration:none;color:inherit"><span class="pic" style="background:#FFECEC;color:var(--red)">${ico('book', 20)}</span><div class="grow"><div style="font-weight:800">회칙 전문 · 검색</div><div class="sub">장·조별로 보고 단어로 찾기</div></div><span style="color:#B0B8C1">${ico('chev', 18)}</span></a>
+  V(`<a class="card" href="#/ops" style="display:flex;align-items:center;gap:12px;text-decoration:none;color:inherit"><span class="pic" style="background:#FFECEC;color:var(--red)">${ico('box', 20)}</span><span class="grow"><b>총무 업무 · 용품 현황</b><div class="sub" style="margin:2px 0 0">용품 수량 · 구매처 · 월말 결산 · 신입 지급품</div></span><span class="link">›</span></a>
+    <a class="card" href="#/rules" style="display:flex;align-items:center;gap:12px;text-decoration:none;color:inherit"><span class="pic" style="background:#FFECEC;color:var(--red)">${ico('book', 20)}</span><div class="grow"><div style="font-weight:800">회칙 전문 · 검색</div><div class="sub">장·조별로 보고 단어로 찾기</div></div><span style="color:#B0B8C1">${ico('chev', 18)}</span></a>
     ${card('원본 파일', `${R ? `<a class="file" href="${esc(safeUrl(R.url))}" target="_blank" rel="noopener noreferrer"><span class="fn">${esc(R.name)}</span><span class="link">열기</span></a><div class="sub">${fdt(R.at)} · ${esc(R.by)} 등록</div>` : '<div class="sub">아직 등록된 회칙이 없습니다</div>'}
       ${can ? `<label class="btn b-ghost" style="position:relative;text-align:center;margin-top:12px">${R ? '새 회칙으로 교체' : '회칙 파일 업로드'}<input id="ru" type="file" accept=".pdf,.doc,.docx,.hwp,.xls,.xlsx,.txt,image/*" style="position:absolute;inset:0;opacity:0;margin:0"></label>` : ''}`)}
     ${card('게스트 참가비', `<div style="font-size:22px;font-weight:800">${yen((r.club || {}).guest_fee ?? 50)} <span class="sub" style="font-size:14px;font-weight:400">/ 1회 경기 참가</span></div>
@@ -1731,7 +1790,7 @@ async function mePage(sec){
     const un = md ? md.months.filter(x => x.status == '미납' && (md.year < new Date().getFullYear() || x.m <= new Date().getMonth() + 1)).length : 0;
     const mine = [tile('bell', '알림', '#/me/noti', unread), md ? tile('wallet', '내 회비', '#/me/dues', un) : '', tile('car', '내 차량 · 픽업 위치', '#/me/car', ME.car ? '차 등록됨' : ''), tile('shirt', '등번호 · 사이즈', 'meSize()', szText(ME) || '입력 안 함'), tile('cake', '생년월일', 'meBirth()', ME.birth ? ME.birth.replace(/-/g, '.') : '입력 안 함'), tile('lock', '비밀번호 변경', 'mePw()'),
       tile('globe', LANG === 'zh' ? '한국어' : '中文', "$('#lang').click()"), tile('book', '사용 설명서', 'manual.html?r=' + manualRole()), tile('down', '결제내역 CSV', 'meCsv()'), window.WXFCApp ? tile('phone', '알림 앱 링크 복사 (회원 공유용)', "copyText(location.origin + '/app/wxfc.apk')") : /Android/i.test(navigator.userAgent) ? tile('phone', '알림 앱 (폰 팝업 알림)', 'app/wxfc.apk') : ''].join('');
-    const adm = [can ? tile('mega', '공지', '#/notices') : '', boss ? tile('people', '회원 관리', '#/me/members', waiting) : '',
+    const adm = [STAFF.includes(ME.role) || ME.dev ? tile('box', '총무 업무 · 용품', '#/ops') : '', can ? tile('mega', '공지', '#/notices') : '', boss ? tile('people', '회원 관리', '#/me/members', waiting) : '',
       syncOk ? tile('video', '영상 연동', '#/me/sync') : '', boss ? tile('down', '백업', '#/me/backup') : '', realBoss ? tile('swap', '회장 인계', '#/me/handover') : ''].join('');
     V(`<div class="hero" style="display:flex;align-items:center;gap:16px"><div style="position:relative;flex:none">${avi(ME.photo, 68, '내 프로필 사진')}
           <button aria-label="사진 바꾸기" onclick="photoMenu()" style="position:absolute;right:-6px;bottom:-6px;width:36px;height:36px;border-radius:50%;background:#191F28;color:#fff;border:2px solid #fff;display:flex;align-items:center;justify-content:center;padding:0">${ico('cam', 14)}</button></div>
@@ -1991,7 +2050,7 @@ const ROUTES = [
   [/^#?\/?$/, home, 'home'], [/^#\/pays$/, pays, 'pay'], [/^#\/report$/, reportPage, 'pay'], [/^#\/dues$/, duesPage, 'pay'], [/^#\/pay\/new\/(in|out)$/, payNew, 'pay'], [/^#\/pay\/(\d+)$/, payDetail, 'pay'],
   [/^#\/meets$/, meets, 'meet'], [/^#\/meet\/new$/, meetNew, 'meet'], [/^#\/meet\/(\d+)$/, meetDetail, 'meet'],
   [/^#\/vote\/(\d+)$/, votePage, 'meet'],
-  [/^#\/matches$/, matchesPage, 'match'], [/^#\/attend-rank$/, attendRank, 'match'], [/^#\/opps$/, oppsPage, 'match'], [/^#\/opp\/(\d+)$/, oppPage, 'match'], [/^#\/videos$/, videosPage, 'match'], [/^#\/video\/(\d+)$/, videoPage, 'match'], [/^#\/match\/new$/, () => matchForm(), 'match'],
+  [/^#\/matches$/, matchesPage, 'match'], [/^#\/attend-rank$/, attendRank, 'match'], [/^#\/opps$/, oppsPage, 'match'], [/^#\/ops$/, () => { OPS_EDIT = false; return opsPage() }, 'home'], [/^#\/opp\/(\d+)$/, oppPage, 'match'], [/^#\/videos$/, videosPage, 'match'], [/^#\/video\/(\d+)$/, videoPage, 'match'], [/^#\/match\/new$/, () => matchForm(), 'match'],
   [/^#\/match\/edit\/(\d+)$/, matchForm, 'match'], [/^#\/match\/(\d+)$/, matchDetail, 'match'],
   [/^#\/notices$/, () => noticesPage(), 'home'], [/^#\/notices\/new$/, () => noticesPage('new'), 'home'], [/^#\/notices\/edit\/(\d+)$/, id => noticesPage('edit', id), 'home'],
   [/^#\/notice\/(\d+)$/, noticePage, 'home'], [/^#\/signups\/(\d+)$/, signupsPage, 'home'],

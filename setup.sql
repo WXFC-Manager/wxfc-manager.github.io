@@ -732,4 +732,69 @@ begin
 end $$;
 grant execute on function webpush_work(text,text,jsonb) to anon, authenticated;
 
+-- ───── 총무 업무: 용품 현황 · 구매처 · 업무 안내 · 신입 지급품 (가입 승인 시 총무에게 알림) ─────
+alter table members add column if not exists kit_at timestamptz;
+update members set kit_at = coalesce(kit_at, now()) where approved and kit_at is null;  -- 기존 회원은 지급 완료로 봄
+insert into config values('ops', jsonb_build_object(
+ 'items', '[{"name":"키퍼 장갑","base":4,"have":3,"note":""},{"name":"축구공","base":6,"have":6,"note":"감독님이 필요하다고 하면 구매"},
+ {"name":"전자 휘슬","base":3,"have":3,"note":""},{"name":"자동 공 바람주입기","base":1,"have":1,"note":""},{"name":"의료 구급상자","base":1,"have":1,"note":""},
+ {"name":"형광 조끼","base":15,"have":15,"note":""},{"name":"빨강 조끼","base":4,"have":4,"note":""},{"name":"콘 드리블 세트","base":1,"have":0,"note":""},{"name":"작전판","base":1,"have":1,"note":""}]'::jsonb,
+ 'links', '[{"name":"신가드 스타킹","url":"https://e.tb.cn/h.73eqmlIvDuGY0j4?tk=iOimfExHEln"},{"name":"신가드","url":"https://e.tb.cn/h.73pa6V4doAF58dp?tk=pwiqfExv7Bw"},
+ {"name":"자석말 (주문 제작)","url":"https://e.tb.cn/h.73yfEw4BKxIHwpQ?tk=Tj8yfExEtug"},{"name":"얼음주머니","url":"https://e.tb.cn/h.73yTrB70P1Nh9VG?tk=RM16fExCgtX"}]'::jsonb,
+ 'kit', '["유니폼","신가드","신가드 스타킹","양말 2켤레"]'::jsonb,
+ 'guide', E'## 월말 결산 (매달 말일)\n1. 앱 [결산]에서 그달 결산을 확인합니다.\n2. [결산 요약 복사]로 운영진방에 먼저 올립니다.\n3. 이상이 없으면 전체 공지로 올립니다.\n- 엑셀이 필요하면 [결산] → [연간] → [엑셀 장부 내려받기].\n## 신입 회원\n- 가입이 승인되면 총무에게 지급품 알림이 옵니다 (사이즈·등번호 포함).\n- 지급하고 이 화면에서 [지급 완료]를 누릅니다.\n## 축구공\n- 감독님이 필요하다고 하면 구매해서 드립니다.\n## 자석말 주문\n1. 구매처의 자석말 링크로 가게에 들어갑니다.\n2. 고객센터 채팅으로 회원 사진을 보냅니다.\n3. "3.5*3.5 方形", "老样子"(이전과 같은 모양), "2个"(개수)라고 말하면 만들어 줍니다.')
+) on conflict(k) do nothing;
+
+-- 가입 승인(또는 승인된 채 가입)되면: 신입 표시 + 총무(없으면 회장)에게 지급품 알림
+create or replace function _newbie_kit() returns trigger
+language plpgsql security definer set search_path=public, extensions as $$
+declare kit text; to_ids bigint[];
+begin
+ if new.approved and not coalesce(new.dev,false) and new.left_at is null and new.kit_at is null
+ and (tg_op = 'INSERT' or not coalesce(old.approved,false)) then
+ select string_agg(x #>> '{}', ' · ') into kit from jsonb_array_elements(coalesce((select c.v->'kit' from config c where c.k='ops'),'[]')) x;
+ to_ids := array(select id from members where approved and left_at is null and role = '총무' and id <> new.id);
+ if cardinality(to_ids) = 0 then to_ids := array(select id from members where approved and left_at is null and role = '회장' and id <> new.id); end if;
+ perform _notify(to_ids, '신입 회원 지급품 준비',
+ new.name || '님 가입 · ' || coalesce(kit,'지급품') || ' (상의 ' || coalesce(nullif(new.size,''),'?') || ' / 하의 ' || coalesce(nullif(new.size_bot,''), nullif(new.size,''), '?')
+ || case when coalesce(new.back_no,'') <> '' then ', 등번호 ' || new.back_no else '' end || ')', '#/ops');
+ end if;
+ return new;
+end $$;
+drop trigger if exists newbie_kit on members;
+create trigger newbie_kit after insert or update of approved on members for each row execute function _newbie_kit();
+
+-- 화면용: 보기(모든 회원) · 저장/지급 완료(회장·총무)
+create or replace function ops(p_token text, p_action text, p_d jsonb default '{}') returns jsonb
+language plpgsql security definer set search_path=public, extensions as $$
+declare me members; can boolean;
+begin
+ select m.* into me from sessions s join members m on m.id = s.member_id
+ where s.token::text = p_token and m.approved and s.created_at > now() - interval '180 days';
+ if me.id is null then return jsonb_build_object('err','다시 로그인해 주세요','auth',true); end if;
+ can := me.role in ('회장','총무') or coalesce(me.dev,false);
+ if p_action = 'get' then
+ return jsonb_build_object('cfg', (select v from config where k='ops'), 'can', can,
+ 'newbies', case when can or me.role in ('부회장','감독','코치') then coalesce((select jsonb_agg(jsonb_build_object('id',id,'name',name,'size',size,'size_bot',size_bot,'back_no',back_no,'joined_on',joined_on) order by id)
+ from members where approved and left_at is null and kit_at is null and not coalesce(dev,false)),'[]'::jsonb) else '[]'::jsonb end);
+ end if;
+ if not can then return _err('회장·총무만 바꿀 수 있습니다'); end if;
+ if p_action = 'save' then
+ if jsonb_typeof(p_d->'items') <> 'array' or jsonb_typeof(p_d->'links') <> 'array' or jsonb_typeof(p_d->'kit') <> 'array' or length(p_d::text) > 20000 then return _err('잘못된 요청'); end if;
+ if exists(select 1 from jsonb_array_elements(p_d->'links') l where coalesce(l->>'url','') <> '' and l->>'url' !~ '^https://[^[:space:]"<>]+$') then return _err('링크는 https:// 로 시작해야 합니다'); end if;
+ insert into config values('ops', jsonb_build_object(
+ 'items', (select coalesce(jsonb_agg(jsonb_build_object('name',left(trim(i->>'name'),40),'base',greatest(0,coalesce(nullif(i->>'base','')::int,0)),'have',greatest(0,coalesce(nullif(i->>'have','')::int,0)),'note',left(coalesce(i->>'note',''),80))),'[]') from jsonb_array_elements(p_d->'items') i where trim(coalesce(i->>'name','')) <> ''),
+ 'links', (select coalesce(jsonb_agg(jsonb_build_object('name',left(trim(l->>'name'),40),'url',left(l->>'url',300))),'[]') from jsonb_array_elements(p_d->'links') l where trim(coalesce(l->>'name','')) <> ''),
+ 'kit', (select coalesce(jsonb_agg(left(trim(x#>>'{}'),30)),'[]') from jsonb_array_elements(p_d->'kit') x where trim(x#>>'{}') <> ''),
+ 'guide', left(coalesce(p_d->>'guide',''),6000), 'by', me.name, 'at', now()))
+ on conflict(k) do update set v = excluded.v;
+ return jsonb_build_object('ok',true);
+ elsif p_action = 'kit' then
+ update members set kit_at = case when (p_d->>'undo')::boolean then null else now() end where id = (p_d->>'member_id')::bigint;
+ return jsonb_build_object('ok',true);
+ end if;
+ return _err('알 수 없는 요청');
+end $$;
+grant execute on function ops(text,text,jsonb) to anon, authenticated;
+
 select '1/2 설치 완료 — 이어서 setup2.sql 실행' as result;

@@ -1,4 +1,4 @@
--- WXFC 축구회 시스템 설치 1/2 — Supabase SQL Editor에 붙여넣고 Run, 이어서 setup2.sql도 실행
+-- WKFC 축구회 시스템 설치 1/2 — Supabase SQL Editor에 붙여넣고 Run, 이어서 setup2.sql도 실행
 create extension if not exists pgcrypto with schema extensions;
 
 create table if not exists members(

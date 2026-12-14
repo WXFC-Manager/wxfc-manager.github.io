@@ -104,7 +104,7 @@ public class PollService extends Service {
     if (r.has("err")) {
       if (r.optBoolean("auth")) {  // 다른 기기에서 로그인 → 토큰 폐기 후 안내
         Store.clear(ctx);
-        alert(ctx, ID_RELOGIN, "WXFC 다시 로그인 필요", "다른 곳에서 로그인되어 알림이 멈췄습니다. 앱을 열어 다시 로그인하세요.", null);
+        alert(ctx, ID_RELOGIN, "WKFC 다시 로그인 필요", "다른 곳에서 로그인되어 알림이 멈췄습니다. 앱을 열어 다시 로그인하세요.", null);
         stop(ctx);
       }
       return;
@@ -119,7 +119,7 @@ public class PollService extends Service {
         long id = n.optLong("id");
         if (id <= last) continue;
         hi = Math.max(hi, id);
-        alert(ctx, (int) (id % 900_000) + 10, clip(n.optString("title", "WXFC"), 60), clip(n.optString("body", ""), 300), n.optString("link", null));
+        alert(ctx, (int) (id % 900_000) + 10, clip(n.optString("title", "WKFC"), 60), clip(n.optString("body", ""), 300), n.optString("link", null));
       }
     }
     if (hi > last) Store.setLast(ctx, hi);
@@ -148,7 +148,7 @@ public class PollService extends Service {
         .setStyle(new Notification.BigTextStyle().bigText(body))
         .setCategory(Notification.CATEGORY_MESSAGE)
         .setVisibility(Notification.VISIBILITY_PRIVATE)   // 잠금 화면에서는 내용 숨김
-        .setPublicVersion(new Notification.Builder(c, CH_ALERT).setSmallIcon(R.drawable.ic_stat).setContentTitle("WXFC 새 알림").build())
+        .setPublicVersion(new Notification.Builder(c, CH_ALERT).setSmallIcon(R.drawable.ic_stat).setContentTitle("WKFC 새 알림").build())
         .setAutoCancel(true)
         .setContentIntent(open(c, link, id))
         .build();

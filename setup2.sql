@@ -1,4 +1,4 @@
--- WXFC 설치 2/2 (api 함수 · 권한). setup.sql(1/2) 실행 후 실행
+-- WKFC 설치 2/2 (api 함수 · 권한). setup.sql(1/2) 실행 후 실행
 create extension if not exists pgcrypto with schema extensions;
 set search_path=public, extensions;
 
@@ -176,7 +176,7 @@ begin
 
  when 'backup' then
  if not adm then return _err('회장만 백업할 수 있습니다'); end if;
- return jsonb_build_object('app','WXFC','version',1,'at',now(),
+ return jsonb_build_object('app','WKFC','version',1,'at',now(),
  'members', (select coalesce(jsonb_agg(to_jsonb(x) - 'pw' order by x.id),'[]'::jsonb) from members x),
  'pays',    (select coalesce(jsonb_agg(to_jsonb(x) order by x.id),'[]'::jsonb) from pays x),
  'meets',   (select coalesce(jsonb_agg(to_jsonb(x) order by x.id),'[]'::jsonb) from meets x),

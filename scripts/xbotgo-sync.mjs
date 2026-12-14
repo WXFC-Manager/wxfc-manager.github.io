@@ -1,4 +1,4 @@
-// XbotGo → WXFC 경기 영상 자동 연동 (GitHub Actions에서 하루 2번 실행)
+// XbotGo → WKFC 경기 영상 자동 연동 (GitHub Actions에서 하루 2번 실행)
 // 필요한 GitHub 금고(Secrets): XBOTGO_PHONE, XBOTGO_PW_MD5 (비밀번호 MD5 대문자 32자리. 없으면 XBOTGO_PASSWORD), WXFC_SYNC_KEY
 // 보안: 토큰·서명·비밀번호는 절대 로그에 남기지 않습니다. 상태 파일에는 숫자와 오류 요약만 기록합니다.
 import crypto from 'node:crypto';

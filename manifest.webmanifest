@@ -1,6 +1,6 @@
 {
-  "name": "WXFC 축구회",
-  "short_name": "WXFC",
+  "name": "WKFC 축구회",
+  "short_name": "WKFC",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

@@ -22,7 +22,7 @@ for (const s of list) {
   for (const it of (s.items || []).slice().reverse()) {
     try {
       await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
-        JSON.stringify({ id: it.id, title: it.title || 'WXFC', body: it.body || '', link: it.link || '#/me/noti' }), { TTL: 86400, urgency: 'high' });
+        JSON.stringify({ id: it.id, title: it.title || 'WKFC', body: it.body || '', link: it.link || '#/me/noti' }), { TTL: 86400, urgency: 'high' });
       n++;
     } catch (e) {
       if ([404, 410].includes(e.statusCode)) { gone.push(s.id); } else { fail++; console.log('보내기 실패', e.statusCode || '', String(e.body || e.message).slice(0, 120)); }

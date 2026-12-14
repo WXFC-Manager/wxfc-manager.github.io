@@ -4,7 +4,7 @@ self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('push', e => {
   let d = {};
   try { d = e.data ? e.data.json() : {} } catch (_) { d = { body: e.data ? e.data.text() : '' } }
-  e.waitUntil(self.registration.showNotification(d.title || 'WXFC', {
+  e.waitUntil(self.registration.showNotification(d.title || 'WKFC', {
     body: d.body || '', icon: 'img/icon-192.png', badge: 'img/icon-192.png',
     tag: 'wxfc-' + (d.id || Date.now()), data: { link: d.link || '#/me/noti' }
   }));

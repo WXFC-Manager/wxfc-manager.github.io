@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>WXFC 축구회</title>
+<title>WKFC 축구회</title>
 <meta name="theme-color" content="#F2F4F6">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://yksmqlinnirkimwimxnh.supabase.co; connect-src 'self' https://yksmqlinnirkimwimxnh.supabase.co https://api.open-meteo.com; media-src https: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="WXFC">
+<meta name="apple-mobile-web-app-title" content="WKFC">
 <link rel="icon" href="img/logo.svg">
 <link rel="apple-touch-icon" href="img/icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
@@ -228,7 +228,7 @@ function trTree(root){
   const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); let t; while((t = w.nextNode())) trText(t);
 }
 if(LANG === 'zh'){
-  document.documentElement.lang = 'zh-CN'; document.title = 'WXFC 足球会';
+  document.documentElement.lang = 'zh-CN'; document.title = 'WKFC 足球会';
   new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(trTree))).observe(document.body, { childList:true, subtree:true });
   const oc = window.confirm.bind(window), oa = window.alert.bind(window), op = window.prompt.bind(window);
   trTree(document.body);
@@ -244,9 +244,9 @@ if(LANG === 'zh'){
 // ───── 설정 (Supabase) ─────
 const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
-const CLUB = 'WXFC';
+const CLUB = 'WKFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612141415';
+const APPVER = '202612141442';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -361,17 +361,17 @@ const vAdmin = () => ME && (isAdm() || !!ME.video_admin);  // 영상 관리: 회
 const tag = s => `<span class="tag t-${CLS[s]||'wait'}">${esc(s)}</span>`;
 const fdt = s => { if(!s) return ''; const d = new Date(s); const p = n => String(n).padStart(2,'0');
   return `${d.getFullYear()}.${p(d.getMonth()+1)}.${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}` };
-// 파일 받기: 운영진 앱(WXFC 앱) 안이면 앱이 휴대폰 '다운로드/WXFC'에 저장, 아니면 브라우저 다운로드
+// 파일 받기: 운영진 앱(WKFC 앱) 안이면 앱이 휴대폰 '다운로드/WKFC'에 저장, 아니면 브라우저 다운로드
 // 엑셀 같은 이진 파일 저장 (알림 앱 안에서는 앱이 내려받기 폴더에 저장)
 function saveBin(name, bytes, mime){
   if(window.WXFCApp && WXFCApp.saveBase64){ try { let b = ''; for(let i = 0; i < bytes.length; i += 0x8000) b += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-    if(WXFCApp.saveBase64(name, btoa(b))) return } catch(e){} }
+    const b64 = btoa(b); if(WXFCApp.saveBase64(name, b64) || WXFCApp.saveBase64(name.replace(/^WKFC_/, 'WXFC_'), b64)) return } catch(e){} }
   else if(window.WXFCApp){ toast('알림 앱을 새 버전으로 바꾸거나, 브라우저에서 받아 주세요'); return }
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([bytes], { type: mime })); a.download = name; document.body.appendChild(a); a.click(); a.remove();
   if(/MicroMessenger/i.test(navigator.userAgent)) toast('위챗 안에서는 저장이 안 될 수 있어요. 브라우저에서 열어 주세요');
 }
 function saveFile(name, text, mime){
-  if(window.WXFCApp && WXFCApp.saveFile){ try { if(WXFCApp.saveFile(name, text)) return } catch(e){} }
+  if(window.WXFCApp && WXFCApp.saveFile){ try { if(WXFCApp.saveFile(name, text) || WXFCApp.saveFile(name.replace(/^WKFC_/, 'WXFC_'), text)) return } catch(e){} }  // 예전 앱은 WXFC_ 이름만 받음
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: mime })); a.download = name; a.click();
   if(/MicroMessenger/i.test(navigator.userAgent)) toast('위챗 안에서는 저장이 안 될 수 있어요. 브라우저에서 열어 주세요');
 }
@@ -493,7 +493,7 @@ if('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('messa
 async function pushSave(sub){ const j = sub.toJSON(); await webpushApi('sub', { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, ua: navigator.userAgent.slice(0, 200) }) }
 async function pushOn(){
   const perm = await Notification.requestPermission();
-  if(perm != 'granted') return toast('알림이 허용되지 않았어요. 아이폰 설정 → 알림 → WXFC에서 허용해 주세요');
+  if(perm != 'granted') return toast('알림이 허용되지 않았어요. 아이폰 설정 → 알림 → WKFC에서 허용해 주세요');
   try {
     const k = await webpushApi('pub'); if(!k.pub) return toast('알림 준비 중이에요. 5분쯤 뒤에 다시 눌러 주세요');
     const reg = await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready;
@@ -513,7 +513,7 @@ async function pushBox(){
     if(sub && Notification.permission == 'granted'){ on = true; const h = await webpushApi('has', { endpoint: sub.endpoint }); if(!h.on) await pushSave(sub) } } catch(_){}
   if(!$('#pushbox')) return;
   box.innerHTML = on ? `<div style="display:flex;align-items:center;gap:8px"><b class="grow" style="color:#0E7A3D">✓ 이 기기 폰 알림 켜짐</b><button class="btn b-ghost sm" style="width:auto;margin:0" onclick="pushOff()">끄기</button></div>
-      <div class="hint" style="margin-top:6px">새 알림이 5~10분 안에 잠금화면으로 와요. 안 오면 아이폰 설정 → 알림 → WXFC가 켜져 있는지 확인하세요.</div>`
+      <div class="hint" style="margin-top:6px">새 알림이 5~10분 안에 잠금화면으로 와요. 안 오면 아이폰 설정 → 알림 → WKFC가 켜져 있는지 확인하세요.</div>`
     : `<b>${IOS ? '아이폰' : '이 기기'} 폰 알림 받기</b><div class="hint" style="margin-top:4px">켜 두면 앱을 닫아도 잠금화면으로 알림이 와요 (5~10분 늦을 수 있어요).</div>
       <button class="btn" style="margin-top:8px" onclick="pushOn()">🔔 폰 알림 켜기</button>`;
 }
@@ -526,7 +526,7 @@ function a2hsHint(){
   d.style.cssText = 'position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:60;background:#191F28;color:#fff;border-radius:18px;padding:16px 16px 14px;box-shadow:0 8px 28px rgba(0,0,0,.28);font-size:14px;line-height:1.6';
   d.innerHTML = `<div style="display:flex;align-items:flex-start;gap:10px"><img src="img/icon-180.png" alt="" style="width:44px;height:44px;border-radius:11px;flex:none">
     <div class="grow"><b style="font-size:15px">홈 화면에 추가하면 폰 알림을 받아요</b><div style="margin-top:4px;color:#D1D6DB">${wx ? '① 오른쪽 위 <b style="color:#fff">···</b> → <b style="color:#fff">Safari로 열기</b><br>② Safari 아래 <b style="color:#fff">공유 버튼 ⬆︎</b> → <b style="color:#fff">홈 화면에 추가</b>'
-      : safari ? '아래 가운데 <b style="color:#fff">공유 버튼 ⬆︎</b> → <b style="color:#fff">홈 화면에 추가</b> → 추가<br>그다음 홈 화면의 WXFC 아이콘으로 열어 주세요.'
+      : safari ? '아래 가운데 <b style="color:#fff">공유 버튼 ⬆︎</b> → <b style="color:#fff">홈 화면에 추가</b> → 추가<br>그다음 홈 화면의 WKFC 아이콘으로 열어 주세요.'
       : '<b style="color:#fff">Safari</b>로 이 사이트를 연 뒤, 공유 버튼 ⬆︎ → <b style="color:#fff">홈 화면에 추가</b>'}</div></div>
     <button aria-label="닫기" style="background:none;border:0;color:#AEB5BE;font-size:22px;line-height:1;padding:0 2px;cursor:pointer">×</button></div>
     ${safari && !wx ? '<div style="position:absolute;left:50%;bottom:-9px;width:18px;height:18px;background:#191F28;transform:translateX(-50%) rotate(45deg)"></div>' : ''}`;
@@ -1538,7 +1538,7 @@ async function reportPage(){
     <div class="hint" style="margin-top:10px">지급완료된 건만, 지급한 날짜 기준으로 계산합니다. 전기 이월 = 이 기간 이전까지의 잔액.</div>`);
   if(RM) monthClose(r, end);
   if($('#rxm')) $('#rxm').onclick = async e => { e.target.disabled = true;
-    try { const L = await ledgerData(r.year); saveBin(`WXFC_${r.year}년${String(RM).padStart(2, '0')}월_지출입.xlsx`, ledgerMonthXlsx(L, RM), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); toast('엑셀을 만들었어요') }
+    try { const L = await ledgerData(r.year); saveBin(`WKFC_${r.year}년${String(RM).padStart(2, '0')}월_지출입.xlsx`, ledgerMonthXlsx(L, RM), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); toast('엑셀을 만들었어요') }
     catch(_){ toast('엑셀을 만들지 못했어요') } finally { e.target.disabled = false } };
   window._sh = `📊 ${per} 결산\n전기 이월 ${yen(r.carry)}\n수입 ${yen(r.income)} / 지출 ${yen(r.spend)}\n기말 잔액 ${yen(end)}` + (r.cats.length ? '\n' + r.cats.map(c => `· ${c.cat} ${yen(c.amt)}`).join('\n') : '');
   if(!RM && r.roster){ const ro = r.roster, du = r.duesum || {}, dn = r.donors || [];
@@ -1552,14 +1552,14 @@ async function reportPage(){
     e.target.disabled = true;
     try {
       const L = await ledgerData(r.year);
-      saveBin(`WXFC_${r.year}년_지출입내역서.xlsx`, ledgerXlsx(L, r), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); toast('엑셀 장부를 만들었어요');
+      saveBin(`WKFC_${r.year}년_지출입내역서.xlsx`, ledgerXlsx(L, r), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); toast('엑셀 장부를 만들었어요');
     } catch(_){ toast('엑셀을 만들지 못했어요. 잠시 후 다시 시도하세요') } finally { e.target.disabled = false }
   };
   $('#rc').onclick = () => {
     const rows = [['구분','제목','항목','금액','신청자','지급일'], ...r.list.map(p => [p.type, p.title, p.category, p.amount, p.applicant, fdt(p.t)]),
       [], ['전기 이월','','',r.carry], ['기간 수입','','',r.income], ['기간 지출','','',r.spend], ['기말 잔액','','',end]];
     const csv = '\ufeff' + rows.map(x => x.map(v => `"${String(v ?? '').replace(/"/g,'""')}"`).join(',')).join('\n');
-    saveFile(`WXFC_결산_${per.replace(/ /g,'_')}.csv`, csv, 'text/csv');
+    saveFile(`WKFC_결산_${per.replace(/ /g,'_')}.csv`, csv, 'text/csv');
   };
 }
 
@@ -2076,6 +2076,7 @@ async function org(){
 // ───── 내정보 · 알림 · 관리 ─────
 // #/me 는 한눈에 보는 요약, 자세한 항목은 #/me/<항목> 하위 화면으로 분리
 async function mePage(sec){
+  if(!sec) await apiQuiet('me').then(x => { if(x && x.me) Object.assign(ME, x.me) }).catch(() => {});  // 내정보는 항상 최신 사진·정보로
   const r = await api('mePage'), boss = isAdm(), realBoss = ME.role == '회장', can = ['회장','총무'].includes(ME.role) || !!ME.dev, syncOk = ['회장','부회장'].includes(ME.role) || !!ME.dev;
   const others = r.users.filter(u => u.approved && u.id != ME.id), waiting = r.users.filter(u => !u.approved).length;
   const unread = r.notis.filter(n => !n.read).length;
@@ -2115,13 +2116,13 @@ async function mePage(sec){
       : /Android/i.test(navigator.userAgent) ? `<div class="card" style="padding:12px 16px"><b>휴대폰 팝업 알림은 알림 앱에서 와요</b><div class="hint" style="margin-top:4px">사이트(브라우저)는 열어 둔 동안만 알림 숫자가 바뀌어요. 화면이 꺼져 있어도 알림을 받으려면 알림 앱을 설치하세요.</div>
         <a class="btn" style="margin-top:8px;text-align:center" href="app/wxfc.apk">알림 앱 받기</a></div>` : '')
       : okN && okB ? `<div class="card" style="padding:12px 16px"><div style="display:flex;align-items:center;gap:8px"><b style="color:#0E7A3D">✓ 휴대폰 알림 정상</b><span class="sub" style="margin:0">화면이 꺼져도 알림이 와요</span></div>
-          <div class="hint" style="margin-top:6px">그래도 안 오면: 휴대폰 설정 → 애플리케이션 → WXFC → 배터리 → <b>제한 없음</b></div></div>`
+          <div class="hint" style="margin-top:6px">그래도 안 오면: 휴대폰 설정 → 애플리케이션 → WKFC → 배터리 → <b>제한 없음</b></div></div>`
       : `<div class="card" style="background:#FFECEC"><b style="color:#7A0A14">휴대폰 알림이 막혀 있어요</b>
           ${okN ? '' : `<div class="hint" style="margin-top:6px;color:#7A0A14">· 알림 권한이 꺼져 있어요</div><button class="btn" style="margin-top:6px" onclick="WXFCApp.openSettings('noti')">알림 켜기</button>`}
           ${okB ? '' : `<div class="hint" style="margin-top:6px;color:#7A0A14">· 절전 때문에 화면이 꺼지면 알림 확인이 멈춰요</div><button class="btn" style="margin-top:6px" onclick="WXFCApp.openSettings('battery')">절전 예외로 설정 (허용)</button>`}
-          <div class="hint" style="margin-top:8px;color:#7A0A14">삼성폰은 설정 → 애플리케이션 → WXFC → 배터리 → <b>제한 없음</b>도 함께 골라 주세요. 바꾼 뒤 이 화면을 다시 열면 확인돼요.</div></div>`;
+          <div class="hint" style="margin-top:8px;color:#7A0A14">삼성폰은 설정 → 애플리케이션 → WKFC → 배터리 → <b>제한 없음</b>도 함께 골라 주세요. 바꾼 뒤 이 화면을 다시 열면 확인돼요.</div></div>`;
     const pchk = window.WXFCApp ? '' : IOS && !STANDALONE ? `<div class="card" style="background:#EAF2FF"><b>아이폰으로 폰 알림 받기</b>
-        <ol style="margin:8px 0 0;padding-left:20px;line-height:1.8;font-size:14px;color:#23406B"><li><b>Safari</b>로 이 사이트를 엽니다 (위챗·크롬 안 됨)</li><li>아래 <b>공유 버튼</b> → <b>'홈 화면에 추가'</b> → 추가</li><li>홈 화면의 <b>WXFC 아이콘</b>으로 열어 로그인</li><li><b>[내정보] → [알림]</b>에서 <b>[폰 알림 켜기]</b> → 허용</li></ol>
+        <ol style="margin:8px 0 0;padding-left:20px;line-height:1.8;font-size:14px;color:#23406B"><li><b>Safari</b>로 이 사이트를 엽니다 (위챗·크롬 안 됨)</li><li>아래 <b>공유 버튼</b> → <b>'홈 화면에 추가'</b> → 추가</li><li>홈 화면의 <b>WKFC 아이콘</b>으로 열어 로그인</li><li><b>[내정보] → [알림]</b>에서 <b>[폰 알림 켜기]</b> → 허용</li></ol>
         <div class="hint" style="margin-top:6px;color:#23406B">iOS 16.4 이상에서 됩니다.</div></div>`
       : PUSH_OK ? '<div class="card" id="pushbox"></div>' : '';
     V(back + chk + pchk + card('알림', '<div id="nl"></div>'));
@@ -2205,7 +2206,7 @@ async function mePage(sec){
         <div class="hint" style="margin-top:8px">회원·결제·회의·투표·일정·요청·회비 기록을 파일 하나로 휴대폰에 저장합니다 (비밀번호 제외). 한 달에 한 번 받아서 위챗 '파일 전송 도우미'나 클라우드에 보관하세요. 위챗 안에서는 저장이 안 될 수 있으니 브라우저로 여세요.</div>`));
     $('#bk').onclick = async () => {
       const b = await api('backup'), d = new Date().toISOString().slice(0,10);
-      saveFile(`WXFC_백업_${d}.json`, JSON.stringify(b, null, 1), 'application/json'); if(!window.WXFCApp) toast('백업 파일을 저장했습니다');
+      saveFile(`WKFC_백업_${d}.json`, JSON.stringify(b, null, 1), 'application/json'); if(!window.WXFCApp) toast('백업 파일을 저장했습니다');
     };
     return;
   }
@@ -2281,7 +2282,7 @@ async function mePw(){ const v = await ask('비밀번호 변경', { inputs:[{ ph
 async function meCsv(){ const l = (await api('export')).list;
   const rows = [['번호','구분','제목','항목','금액','상태','신청자','사유','신청일','지급일'], ...l.map(p => [p.id,p.type,p.title,p.category,p.amount,p.status,p.applicant,p.reason,fdt(p.created_at),fdt(p.paid_at)])];
   const csv = '﻿' + rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g,'""')}"`).join(',')).join('\n');
-  saveFile(`WXFC_결제내역_${new Date().toISOString().slice(0,10)}.csv`, csv, 'text/csv') }
+  saveFile(`WKFC_결제내역_${new Date().toISOString().slice(0,10)}.csv`, csv, 'text/csv') }
 async function photoMenu(){
   const m = document.createElement('div'); m.className = 'modal';
   m.innerHTML = `<div class="sheet"><div style="font-weight:800;font-size:17px;margin-bottom:4px">프로필 사진</div>
@@ -2320,7 +2321,7 @@ function setBadge(n){ n = +n || 0; const b = $('#badge'); b.style.display = n ? 
 // 앱·사이트를 켜 둔 동안 1분마다 새 알림 확인 → 종 아이콘·내정보 숫자 갱신, 새로 오면 화면 아래에 알려 줌
 async function notiCheck(){
   if(!TOKEN || !ME || document.hidden) return;
-  try { const r = await apiQuiet('me'); if(!r) return; const n = +r.unread || 0;
+  try { const r = await apiQuiet('me'); if(!r) return; const n = +r.unread || 0; if(r.me && ME) Object.assign(ME, r.me);  // 다른 기기·사이트에서 바꾼 사진·정보도 반영
     if(n > UNREAD && !location.hash.startsWith('#/me/noti')) toast(`🔔 새 알림 ${n - UNREAD}개가 있어요`);
     setBadge(n) } catch(_){}
 }

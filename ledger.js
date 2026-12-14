@@ -124,6 +124,12 @@
 
   // 월별 지출입: 보내 준 '지출입내역서'와 같은 칸 배치 (회비 8~19행 · 구장 22~31행 · 상세 34~43행 · 46행 결산 수식)
   // 칸이 모자라면 그 구역만 늘어나고 아래 위치·수식이 함께 밀림
+  // 구장 사용권: 그 달 말일 기준 남은 횟수 (예: '요동구장 25회 · 체육공원 3회')
+  function vcAt(L, yy, m){
+    const y = String(yy).length == 2 ? 2000 + +yy : +yy, end = `${y}-${String(m).padStart(2, '0')}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
+    return (L.vc || []).map(v => { const b = v.packs.filter(k => k.st == 'ok' && String(k.at) <= end).reduce((a, k) => a + k.cnt, 0), u = (v.uses || []).filter(d => String(d) <= end).length;
+      return b || u ? `${v.name} ${b - u}회` : '' }).filter(Boolean).join(' · ');
+  }
   function monthSheets(L){
     const yy = String(L.year).slice(2); let bal = +L.carry || 0; const out = [];
     const B = { s: S.b }, blank = n => Array.from({ length: n }, () => ({ v: '', s: S.b }));
@@ -168,7 +174,7 @@
       set(rT, [null, { v: '당월 총계', s: S.sec }, ...blank(7)]); merges.push(`B${rT}:I${rT}`);
       set(rT + 1, [null, { v: '결산', s: S.h }, { v: '', s: S.h }, { v: '당월 수입', s: S.h }, { v: '당월 지출', s: S.h }, { v: '총계', s: S.h }, { v: '구장 사용카드 잔여 횟수 현황', s: S.h }, { v: '', s: S.h }, { v: '', s: S.h }]);
       set(rS, [null, { v: '', s: S.h }, { v: '', s: S.h }, { f: `SUM(D${r1}:D${r1 + n1 - 1})+SUM(D${r3}:D${r3 + n3 - 1})`, v: inc, s: S.tot }, { f: `SUM(D${r2}:D${r2 + n2 - 1},E${r3}:E${r3 + n3 - 1})`, v: sp, s: S.tot },
-        { f: `D${rS}-E${rS}`, v: round(inc - sp), s: S.tot }, { v: '', s: S.txtL }, { v: '', s: S.b }, { v: '', s: S.b }]);
+        { f: `D${rS}-E${rS}`, v: round(inc - sp), s: S.tot }, { v: vcAt(L, yy, m), s: S.txtL }, { v: '', s: S.b }, { v: '', s: S.b }]);
       merges.push(`B${rT + 1}:C${rS}`, `G${rT + 1}:I${rT + 1}`, `G${rS}:I${rS}`);
       out.push({ name: `${yy}년${String(m).padStart(2, '0')}월_지출입`, cols: [2.3, 4.9, 29.2, 9.7, 10.7, 12.4, 10.4, 9, 9], rows: Array.from(rows, x => x || null), merges });
     }

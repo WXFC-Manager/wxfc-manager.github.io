@@ -247,7 +247,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WKFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612141504';
+const APPVER = '202612141510';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -741,6 +741,10 @@ function payNew(kind){
     <label>제목</label><input id="ft" placeholder="${inc ? '예) 11월 회비' : '예) 11월 셋째 주 구장 대여'}">
     <label>항목</label><select id="fc">${cats.map(c => `<option>${c}</option>`).join('')}</select>
     <label>금액 (위안)</label><input id="fa" type="number" inputmode="decimal" placeholder="0">
+    ${inc ? '' : `<div id="fvc" style="display:none;background:var(--soft);border-radius:12px;padding:4px 12px 12px;margin-top:10px">
+      <label>구장 사용권 (선택)</label><input id="fvn" list="fvl" placeholder="구장 이름 (예: 요동구장)" autocomplete="off"><datalist id="fvl"></datalist>
+      <input id="fvk" type="number" inputmode="numeric" min="1" max="200" placeholder="몇 회분? (예: 1, 10, 20)" style="margin-top:6px">
+      <div class="hint" style="margin-top:6px">지급완료되면 결산의 '구장 사용권 잔여'에 더해지고, 그 구장 경기마다 1회씩 빠져요.</div></div>`}
     ${inc ? `<label>보낸 사람 (선택)</label><input id="fw" placeholder="예) 찬조한 사람 이름" autocomplete="off"><div class="hint" style="margin-top:4px">찬조는 이름을 넣으면 연말결산 '찬조 내역'에 사람별로 모여요.</div>` : ''}
     <label>${inc ? '메모' : '사유'}</label><textarea id="fr" placeholder="상세 내용"></textarea>
     <label>${inc ? '입금 캡처' : '영수증·견적'} 사진</label>
@@ -750,9 +754,14 @@ function payNew(kind){
   const draw = () => { $('#th').innerHTML = thumbs(files) + `<label class="add">+<input type="file" accept="image/*" multiple></label>`;
     $('#th input').onchange = e => pickUpload(e.target, files, draw) };
   draw();
+  if($('#fvc')){ const sh = () => { $('#fvc').style.display = $('#fc').value == '구장' ? '' : 'none' }; $('#fc').onchange = sh; sh();
+    rpc('vc', { p_token: TOKEN, p_action: 'forPay', p_d: {} }).then(x => { if(x && x.venues && $('#fvl')) $('#fvl').innerHTML = x.venues.map(v => `<option value="${esc(v)}">`).join('') }).catch(() => {}) }
   $('#fs').onclick = async e => {
+    const vk = $('#fvk') && $('#fc').value == '구장' ? parseInt($('#fvk').value, 10) : 0, vn = $('#fvn') ? $('#fvn').value.trim() : '';
+    if(vk && !vn) return toast('사용권 구장 이름을 넣어 주세요');
     e.target.disabled = true;
     try { const r = await api('paySave', { type: inc?'수입':'지출', title:$('#ft').value.trim(), category:$('#fc').value, amount:+$('#fa').value, reason:$('#fr').value, receipts:files, who: $('#fw') ? $('#fw').value.trim() : '' });
+      if(vk > 0) await rpc('vc', { p_token: TOKEN, p_action: 'add', p_d: { venue: vn, cnt: vk, pay_id: r.id, note: '결제안' } }).catch(() => {});
       toast('등록 완료'); location.replace('#/pay/' + r.id) } catch(x){ e.target.disabled = false }
   };
 }
@@ -767,12 +776,19 @@ async function payDetail(id){
       ${p.reject_reason ? `<div class="sub" style="color:#B3261E">반려 사유: ${esc(p.reject_reason)}</div>` : ''}
       ${(p.receipts||[]).length ? `<div class="thumbs" style="margin-top:6px">${thumbs(p.receipts)}</div>` : ''}</div>
     ${(p.proof||[]).length ? card('송금 증빙', `<div class="thumbs">${thumbs(p.proof)}</div><div class="sub">지급 ${fdt(p.paid_at)}</div>`) : ''}
+    ${p.type=='지출' && p.category=='구장' ? '<div id="pvc"></div>' : ''}
     ${p.type=='지출' ? card('결재 진행', stepsHtml(payLine(p))) : ''}
     ${ME.role=='총무' && p.status=='지급대기' ? card('총무 지급', `<div class="hint">개인 위챗으로 송금한 뒤 송금 캡처를 첨부하고 지급완료를 누르세요.</div><div class="thumbs" id="pf"></div><button class="btn b-green" id="pd">지급완료</button>`) : ''}
     ${histHtml(p.history)}
     <button class="btn b-ghost" onclick="share(window._sh)">위챗 단톡방 공유 문구 복사</button>${myTurn ? '<div style="height:70px"></div>' : ''}`);
   if(myTurn) DOCK(`<button class="btn b-ghost" style="background:var(--soft)" onclick="payAct(${p.id},'reject')">반려</button><button class="btn b-green b2" onclick="payAct(${p.id},'approve')">승인</button>`);
   window._sh = `${p.type=='수입'?'수입':'결제안'} ${p.status}: ${p.title} ${yen(p.amount)}`;
+  if($('#pvc')) rpc('vc', { p_token: TOKEN, p_action: 'forPay', p_d: { pay_id: p.id } }).then(x => { const b = $('#pvc'); if(!b || !x || x.err) return; const L = x.list || [];
+    if(!L.length && !x.can) return;
+    b.innerHTML = card('🏟 구장 사용권', (L.map(k => `<div class="it"><div class="grow"><b>${esc(k.venue)}</b> ${k.cnt}회분<div class="sub" style="margin:0">${p.status == '지급완료' ? '결산 잔여 횟수에 반영됨' : p.status == '반려' ? '반려되어 반영 안 됨' : '지급완료되면 반영돼요'}</div></div>${x.can ? `<button class="btn b-ghost sm" style="width:auto;margin:0" onclick="vcPayDel(${k.id},${p.id})">빼기</button>` : ''}</div>`).join('') || '<div class="sub">사용 횟수가 아직 없어요</div>')
+      + (x.can && !L.length ? '<button class="btn b-ghost" id="pvcAdd" style="margin-top:8px">+ 몇 회분인지 등록</button>' : ''));
+    if($('#pvcAdd')) $('#pvcAdd').onclick = async () => { const v = await ask('구장 사용권', { inputs: [{ label: '구장 이름', ph: '예) 요동구장', opts: undefined }, { label: '몇 회분?', ph: '예) 10', type: 'text' }], ok: '등록' }); if(!v) return;
+      try { await vcApi('add', { venue: v[0].trim(), cnt: parseInt(v[1], 10), pay_id: p.id, note: '결제안' }); toast('등록했어요') } catch(_){} payDetail(p.id) } }).catch(() => {});
   if($('#pf')){
     const draw = () => { $('#pf').innerHTML = thumbs(proof) + `<label class="add">+<input type="file" accept="image/*" multiple></label>`;
       $('#pf input').onchange = e => pickUpload(e.target, proof, draw) };
@@ -1134,6 +1150,26 @@ async function mvpBox(mid){
       <div class="hint" style="margin-top:6px">${r.mine ? '마감 전까지 바꿀 수 있어요' : '이 경기에서 가장 잘한 사람을 골라 주세요'} · 연말 '올해의 MVP'에 반영돼요</div>` : '<div class="sub" style="margin:0">이 경기 참석자만 투표할 수 있어요</div>'}`);
 }
 async function mvpVote(mid, t){ try { await awApi('mvpVote', { id: mid, target: t }); toast('투표했어요') } catch(_){} mvpBox(mid) }
+// ───── 구장 사용권 (몇 회분 결제 → 경기마다 1회 차감 → 남은 횟수) ─────
+const vcApi = (action, d = {}) => rpc('vc', { p_token: TOKEN, p_action: action, p_d: d }).then(r => { if(r && r.err){ toast(r.err); throw new Error(r.err) } return r });
+const vcLine = (VC, pl) => ((VC && VC.list) || []).map(v => `· ${v.name} 남은 ${v.remain}회 (${pl} 사용 ${v.p_used}회${v.p_bought ? ` · 충전 ${v.p_bought}회` : ''}${v.pending ? ` · 결제 진행 중 +${v.pending}회` : ''})`).join('\n');
+function vcCard(VC, pl){
+  if(!VC || VC.err) return '';
+  const L = VC.list || [], ST = { ok: '', wait: ' · 결제 진행 중', no: ' · 반려(제외)' };
+  return card('🏟 구장 사용권 잔여', (L.map(v => `<div style="padding:10px 0;border-top:1px solid var(--line)">
+      <div style="display:flex;justify-content:space-between;align-items:baseline"><b>${esc(v.name)}</b><span style="font-size:20px;font-weight:800;color:${v.remain <= 2 && v.bought > 0 ? '#B3261E' : 'var(--ink)'}">${v.remain}회 남음</span></div>
+      <div class="sub" style="margin:2px 0 0">${pl} 사용 ${v.p_used}회${v.p_bought ? ` · 충전 ${v.p_bought}회` : ''} · 누적 충전 ${v.bought}회 / 사용 ${v.used}회${v.pending ? ` · <b>결제 진행 중 +${v.pending}회</b>` : ''}</div>
+      ${v.remain <= 2 && v.bought > 0 ? '<div class="sub" style="margin:2px 0 0;color:#B3261E;font-weight:700">곧 다 써요 · 추가 결제를 준비해 주세요</div>' : ''}
+      <details style="margin-top:4px"><summary class="sub" style="margin:0;cursor:pointer">충전 기록</summary>${v.packs.map(k => `<div class="it" style="padding:6px 0"><span class="grow sub" style="margin:0">${esc(String(k.at))} · ${k.cnt > 0 ? '+' : ''}${k.cnt}회${k.note ? ' · ' + esc(k.note) : ''}${k.pay_id ? ` · <a class="link" href="#/pay/${k.pay_id}">결제안</a>` : ''}${ST[k.st] || ''}</span>${VC.can ? `<button class="btn b-ghost sm" style="width:auto;margin:0" onclick="vcDel(${k.id})">지우기</button>` : ''}</div>`).join('')}</details></div>`).join('')
+    || '<div class="sub">아직 등록된 구장 사용권이 없어요. 구장 결제안을 올릴 때 몇 회분인지 적으면 여기에 쌓여요.</div>')
+    + (VC.can ? '<button class="btn b-ghost" id="vcAdd" style="margin-top:10px">+ 사용 횟수 직접 등록 (기존 카드 잔여 등)</button>' : '')
+    + '<div class="hint" style="margin-top:8px">구장 결제안이 지급완료되면 횟수가 더해지고, 그 구장에서 치른 경기(취소 제외)마다 1회씩 빠져요.</div>');
+}
+function vcBind(){ if($('#vcAdd')) $('#vcAdd').onclick = async () => {
+  const v = await ask('구장 사용 횟수 등록', { inputs: [{ label: '구장 이름', ph: '예) 요동구장' }, { label: '횟수 (빼려면 -1처럼)', ph: '예) 10', type: 'text' }, { label: '메모 (선택)', ph: '예) 기존 카드 잔여' }], ok: '등록' }); if(!v) return;
+  try { await vcApi('add', { venue: v[0].trim(), cnt: parseInt(v[1], 10), note: v[2].trim() }); toast('등록했어요') } catch(_){} reportPage() } }
+async function vcPayDel(id, pid){ if(!await ask('이 사용 횟수를 뺄까요?', { ok: '빼기', danger: true })) return; try { await vcApi('del', { id }); toast('뺐어요') } catch(_){} payDetail(pid) }
+async function vcDel(id){ if(!await ask('이 기록을 지울까요?', { ok: '지우기', danger: true })) return; try { await vcApi('del', { id }); toast('지웠어요') } catch(_){} reportPage() }
 // ───── 결산 발행 결재 (요청 → 감사 확인 → 회장 승인 → 전체 공지) ─────
 async function settleApi(action, d = {}){ const r = await rpc('settle', { p_token: TOKEN || '', p_action: action, p_d: d }); if(r && r.err){ toast(r.err); throw new Error(r.err) } return r }
 async function pubBox(period, title, body){
@@ -1173,7 +1209,7 @@ async function pubBox(period, title, body){
   on('pbCancel', async () => { if(!await ask('발행 요청을 취소할까요?', { ok: '요청 취소' })) return; try { await settleApi('cancel', { id: p.id }); toast('취소했어요') } catch(_){} again() });
   const sel = $('#pbAud'); if(sel) sel.onchange = async () => { try { await settleApi('auditor', { id: sel.value }); toast(sel.value ? '감사를 지정했어요' : '감사 지정을 해제했어요') } catch(_){} again() };
 }
-async function monthClose(r, end){
+async function monthClose(r, end, VC){
   const box = $('#mclose'); if(!box) return;
   let L, LV; try { [L, LV] = await Promise.all([ledgerData(r.year), leavingInfo()]) } catch(_){ return }
   if(!$('#mclose') || !RM) return;
@@ -1225,6 +1261,10 @@ async function monthClose(r, end){
     + (joined.length || left.length ? `
 
 [회원] 신입 ${joined.map(x => x.name).join(', ') || '없음'} / 탈퇴 ${left.map(x => x.name).join(', ') || '없음'}` : '');
+  const vcT = vcLine(VC, '이번 달'), vcX = vcT ? `
+
+🏟 구장 사용권 잔여
+${vcT}` : '';
   const allTxt = head + (outTxt ? `
 
 [지출 항목]
@@ -1240,8 +1280,8 @@ ${outTxt}` : '') + `
 🎉 신입: ${joined.map(x => x.name).join(', ')}` : '') + `
 
 자세한 내역은 앱 [결산]에서 볼 수 있습니다.`;
-  $('#mc1').onclick = () => share(staffTxt); $('#mc2').onclick = () => share(allTxt);
-  pubBox(ym, `${r.year}년 ${m}월 월말 결산`, allTxt);
+  $('#mc1').onclick = () => share(staffTxt + vcX); $('#mc2').onclick = () => share(allTxt.replace('\n\n자세한 내역은', vcX + '\n\n자세한 내역은'));
+  pubBox(ym, `${r.year}년 ${m}월 월말 결산`, allTxt.replace('\n\n자세한 내역은', vcX + '\n\n자세한 내역은'));
 }
 // ───── 공지 (여러 개) ─────
 // 제목을 누르면 그 자리에서 내용이 펼쳐짐
@@ -1499,8 +1539,8 @@ async function noticeDel(id){
   await api('noticeDel', { id }); toast('삭제했습니다'); location.hash = '#/notices';
 }
 async function reportPage(){
-  const r = await api('report', { year: RY || '', month: RM });
-  RY = r.year;
+  const [r, VC] = await Promise.all([api('report', { year: RY || '', month: RM }), rpc('vc', { p_token: TOKEN, p_action: 'list', p_d: { year: RY || '', month: RM } }).catch(() => null)]);
+  RY = r.year; const VCP = RM ? '이번 달' : '올해';
   const years = [...new Set([...(r.years || []), r.year, new Date().getFullYear()])].sort((a, b) => b - a);
   const per = RM ? `${r.year}년 ${RM}월` : `${r.year}년 전체`, net = r.income - r.spend, end = r.carry + net;
   const maxM = Math.max(1, ...r.months.map(m => Math.max(m.in, m.out)));
@@ -1530,6 +1570,7 @@ async function reportPage(){
         <td style="text-align:right;color:var(--green)">${m.in ? yen(m.in) : '-'}</td><td style="text-align:right">${m.out ? yen(m.out) : '-'}</td>
         <td><div style="height:8px;margin-left:10px;background:var(--soft);border-radius:99px"><div style="height:100%;width:${Math.round(m.out*100/maxM)}%;background:var(--ink);border-radius:99px"></div></div></td></tr>`).join('')}</table>
       <div class="hint" style="margin-top:8px">월을 누르면 그 달 내역을 볼 수 있습니다.</div>`) : ''}
+    ${vcCard(VC, VCP)}
     ${RM ? `<button class="btn b-ghost" id="rxm">📒 ${RM}월 지출입 엑셀 (기존 양식)</button>` : ''}
     ${RM ? '' : `<button class="btn" id="rx">📒 ${r.year}년 엑셀 장부 내려받기 (기존 양식)</button><div class="hint" style="margin:6px 2px 0">연간결산 · 회비 · 1~12월 지출입 시트가 기존 지출입내역서 모양으로 들어가요.</div>`}
     <button class="btn b-ghost" id="rc">이 기간 내역 엑셀(CSV) 내려받기</button>
@@ -1537,22 +1578,23 @@ async function reportPage(){
     ${RM ? '' : '<div id="awlink"></div>'}
     ${RM ? '' : card('연말 결산 발행', '<div class="hint" style="margin:0 0 4px">발행 요청 → 감사 확인 · 회장 승인 → 전체 공지 자동 발행</div><div id="pubbox"></div>')}
     <div class="hint" style="margin-top:10px">지급완료된 건만, 지급한 날짜 기준으로 계산합니다. 전기 이월 = 이 기간 이전까지의 잔액.</div>`);
-  if(RM) monthClose(r, end);
+  vcBind(); if(RM) monthClose(r, end, VC);
   if($('#rxm')) $('#rxm').onclick = async e => { e.target.disabled = true;
-    try { const L = await ledgerData(r.year); saveBin(`WKFC_${r.year}년${String(RM).padStart(2, '0')}월_지출입.xlsx`, ledgerMonthXlsx(L, RM), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); toast('엑셀을 만들었어요') }
+    try { const L = await ledgerData(r.year); L.vc = (VC && VC.list) || []; saveBin(`WKFC_${r.year}년${String(RM).padStart(2, '0')}월_지출입.xlsx`, ledgerMonthXlsx(L, RM), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); toast('엑셀을 만들었어요') }
     catch(_){ toast('엑셀을 만들지 못했어요') } finally { e.target.disabled = false } };
   window._sh = `📊 ${per} 결산\n전기 이월 ${yen(r.carry)}\n수입 ${yen(r.income)} / 지출 ${yen(r.spend)}\n기말 잔액 ${yen(end)}` + (r.cats.length ? '\n' + r.cats.map(c => `· ${c.cat} ${yen(c.amt)}`).join('\n') : '');
   if(!RM && r.roster){ const ro = r.roster, du = r.duesum || {}, dn = r.donors || [];
     window._sh += `\n\n👥 회원 ${ro.active}명 · 신입 ${(ro.joined || []).length}명${(ro.joined || []).length ? ' (' + ro.joined.map(x => x.name).join(', ') + ')' : ''} · 탈퇴 ${(ro.left || []).length}명${(ro.left || []).length ? ' (' + ro.left.map(x => x.name).join(', ') + ')' : ''}`
       + `\n💰 회비 수입 ${yen(((r.icats || []).find(c => c.cat == '회비') || {}).amt || 0)} · 연납 ${(du.yearly || []).length}명 · 월납 ${(du.monthly || []).length}명 · 면제 ${(du.exempt || []).length}명`
       + (dn.length ? `\n🙏 찬조 ${yen(dn.reduce((a, x) => a + +x.total, 0))}\n` + dn.map(x => `· ${x.who} ${yen(x.total)}`).join('\n') : '') }
+  if(VC && (VC.list || []).length) window._sh += `\n\n🏟 구장 사용권 잔여\n${vcLine(VC, VCP)}`;
   if(!RM) rpc('awards', { p_token: TOKEN || '', p_action: 'state', p_d: {} }).then(a => { const b = $('#awlink'); const op = !!(a && (a.years || []).includes(r.year)); if(!b || !(isStaff() || op)) return; b.innerHTML = `<a class="card" href="#/awards/${r.year}" style="display:flex;align-items:center;gap:12px"><span style="font-size:26px">🏆</span><span class="grow"><b>${r.year} 연말 시상</b><div class="sub" style="margin:2px 0 0">${op ? '공개됨' : '🔒 비공개 · 운영진 미리보기'}</div></span>${ico('chev', 18)}</a>` }).catch(() => {});
   if(!RM) pubBox(String(r.year), `${r.year}년 연말 결산`, window._sh + '\n\n자세한 내역은 앱 [결산]에서 볼 수 있습니다.');
   $('#ry').onchange = e => { RY = +e.target.value; reportPage() };
   if($('#rx')) $('#rx').onclick = async e => {
     e.target.disabled = true;
     try {
-      const L = await ledgerData(r.year);
+      const L = await ledgerData(r.year); L.vc = (VC && VC.list) || [];
       saveBin(`WKFC_${r.year}년_지출입내역서.xlsx`, ledgerXlsx(L, r), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); toast('엑셀 장부를 만들었어요');
     } catch(_){ toast('엑셀을 만들지 못했어요. 잠시 후 다시 시도하세요') } finally { e.target.disabled = false }
   };
@@ -1895,6 +1937,7 @@ async function matchForm(id){
     <div class="hint" style="margin-top:4px">위챗에서 받은 위치 글(장소 이름 + 주소)을 붙이면 구장 이름과 주소가 자동으로 들어가요.</div>
     <label>구장 이름</label><input id="gv" list="vl" value="${esc(m.venue||'')}" placeholder="예) ○○체육공원 축구장" autocomplete="off">
     <datalist id="vl">${vs.map(v => `<option value="${esc(v.venue)}">`).join('')}</datalist>
+    ${vs.length ? `<div class="chips" style="margin-top:6px">${vs.slice(0, 8).map(v => `<button type="button" class="chip" data-vn="${esc(v.venue)}">${esc(v.venue)}</button>`).join('')}</div>` : ''}<div class="sub" id="gvr" style="margin:4px 0 0"></div>
     <label>주소 (선택)</label><input id="ga" value="${esc(m.address||'')}" placeholder="예) ○○구 ○○로 123">
     <input id="gm" type="hidden" value="${esc(m.map_url||'')}">
     ${ATTEND ? `<label>출책 마감</label><div class="chips" id="gdc"></div><input id="gd" type="datetime-local" value="${loc(m.deadline)}" style="margin-top:8px">
@@ -1937,7 +1980,11 @@ async function matchForm(id){
   $('#gpaste').addEventListener('change', () => { if($('#gpaste').value.trim()) applyPaste($('#gpaste').value) });
   $('#gpb').onclick = async () => { if($('#gpaste').value.trim()) return applyPaste($('#gpaste').value);
     try { const t = await navigator.clipboard.readText(); if(t) return applyPaste(t) } catch(_){} toast('칸을 길게 눌러 붙여넣기 하세요') };
-  $('#gv').onchange = e => { const v = vs.find(x => x.venue == e.target.value); if(v){ if(v.address) $('#ga').value = v.address; if(!$('#gm').value) $('#gm').value = v.map_url || '' } };
+  let VCL = []; rpc('vc', { p_token: TOKEN, p_action: 'list', p_d: {} }).then(x => { VCL = (x && x.list) || []; vcHint() }).catch(() => {});
+  const vcHint = () => { const k = VCL.find(v => v.name == $('#gv').value.trim()), b = $('#gvr'); if(b) b.innerHTML = k ? `🏟 이 구장 사용권 <b style="color:${k.remain <= 2 ? '#B3261E' : 'var(--ink)'}">${k.remain}회 남음</b>${k.remain <= 2 ? ' · 추가 결제를 준비해 주세요' : ''}` : '' };
+  $('#gv').onchange = e => { const v = vs.find(x => x.venue == e.target.value); if(v){ if(v.address) $('#ga').value = v.address; if(!$('#gm').value) $('#gm').value = v.map_url || '' } vcHint() };
+  $('#gv').oninput = vcHint;
+  document.querySelectorAll('[data-vn]').forEach(b => b.onclick = () => { $('#gv').value = b.dataset.vn; $('#gv').onchange({ target: $('#gv') }) });
   $('#gb').onclick = async e => {
     const iso = v => v ? new Date(v).toISOString() : '';
     if(!$('#gs').value) return toast('날짜·시간을 입력하세요');

@@ -1,4 +1,4 @@
--- 패치: 평일 운동(회원 모집) + 신입 추천인 + 연말 시상·경기 MVP + 게스트 신청 링크 + 회비 화면 오류 수정 · 가입일 바로잡기 + 결산 발행 결재(감사·회장 승인) + 월말 결산 알림 + 탈퇴 예정자(미납 3개월) + 총무 업무 …
+-- 패치: 구장 사용권 잔여 + 평일 운동(회원 모집) + 신입 추천인 + 연말 시상·경기 MVP + 게스트 신청 링크 + 회비 화면 오류 수정 · 가입일 바로잡기 + 결산 발행 결재(감사·회장 승인) + 월말 결산 알림 + 탈퇴 예정자(미납 3개월) + 총무 업무 …
 set search_path=public, extensions;
 -- ───── 총무 업무: 용품 현황 · 구매처 · 업무 안내 · 신입 지급품 (가입 승인 시 총무에게 알림) ─────
 alter table members add column if not exists kit_at timestamptz;
@@ -785,6 +785,67 @@ do $cron3$ begin
  perform cron.schedule('wkfc-meetup', '*/10 * * * *', 'select public._meetup_tick()');
 exception when others then raise notice '평일 운동 알림 예약 실패: %', sqlerrm;
 end $cron3$;
+-- 구장 사용권: 구장 결제 때 '몇 회분'인지 기록 → 그 구장에서 치른 경기(취소 제외)마다 1회 차감 → 결산에 남은 횟수
+-- 결제안이 지급완료일 때부터 반영(진행 중은 '결제 진행 중'으로 따로 표시, 반려는 무시). 기존 카드 잔여는 직접 등록
+create table if not exists venue_packs(
+ id bigint generated always as identity primary key, venue_id bigint references venues(id) on delete cascade,
+ cnt int not null, note text default '', pay_id bigint references pays(id) on delete cascade, at date default (now() at time zone 'Asia/Shanghai')::date,
+ by_name text, created_at timestamptz default now());
+alter table venue_packs enable row level security;
+
+create or replace function vc(p_token text, p_action text, p_d jsonb default '{}')
+returns jsonb language plpgsql security definer set search_path=public, extensions as $$
+declare me members; can boolean; vid bigint; y int; mo int; ps timestamptz; pe timestamptz; nm text;
+begin
+ select m.* into me from sessions s join members m on m.id = s.member_id
+  where s.token::text = p_token and m.approved and s.created_at > now() - interval '180 days';
+ if me.id is null then return jsonb_build_object('err','다시 로그인해 주세요','auth',true); end if;
+ can := me.role in ('회장','총무') or coalesce(me.dev,false);
+
+ if p_action = 'list' then
+  y := coalesce(nullif(p_d->>'year','')::int, extract(year from now() at time zone 'Asia/Shanghai')::int);
+  mo := coalesce(nullif(p_d->>'month','')::int, 0);
+  ps := make_timestamptz(y, greatest(mo,1), 1, 0, 0, 0, 'Asia/Shanghai');
+  pe := case when mo > 0 then ps + interval '1 month' else make_timestamptz(y+1,1,1,0,0,0,'Asia/Shanghai') end;
+  return jsonb_build_object('can', can, 'venues', coalesce((select jsonb_agg(name order by updated_at desc) from venues),'[]'::jsonb),
+   'list', coalesce((select jsonb_agg(z order by z->>'name') from (
+    with pk as (select k.*, coalesce((p.paid_at at time zone 'Asia/Shanghai')::date, k.at) eff,
+       case when k.pay_id is null or p.status = '지급완료' then 'ok' when p.status = '반려' or p.id is null then 'no' else 'wait' end st
+      from venue_packs k left join pays p on p.id = k.pay_id),
+     v as (select v.id, v.name, (select min(eff) from pk where pk.venue_id=v.id and st='ok') st_at from venues v where exists(select 1 from venue_packs k where k.venue_id=v.id)),
+     mm as (select v.id mvid, x.starts_at from v join matches x on trim(x.venue) = v.name and not coalesce(x.canceled,false) and x.starts_at <= now()
+       and v.st_at is not null and (x.starts_at at time zone 'Asia/Shanghai')::date >= v.st_at)
+    select jsonb_build_object('id', v.id, 'name', v.name,
+      'bought', coalesce((select sum(cnt) from pk where venue_id=v.id and st='ok'),0),
+      'pending', coalesce((select sum(cnt) from pk where venue_id=v.id and st='wait'),0),
+      'used', (select count(*) from mm where mm.mvid=v.id),
+      'remain', coalesce((select sum(cnt) from pk where venue_id=v.id and st='ok'),0) - (select count(*) from mm where mm.mvid=v.id),
+      'p_bought', coalesce((select sum(cnt) from pk where venue_id=v.id and st='ok' and eff >= (ps at time zone 'Asia/Shanghai')::date and eff < (pe at time zone 'Asia/Shanghai')::date),0),
+      'p_used', (select count(*) from mm where mm.mvid=v.id and starts_at >= ps and starts_at < pe),
+      'uses', coalesce((select jsonb_agg((mm.starts_at at time zone 'Asia/Shanghai')::date order by mm.starts_at) from mm where mm.mvid=v.id),'[]'::jsonb),
+      'packs', coalesce((select jsonb_agg(jsonb_build_object('id',pk.id,'cnt',pk.cnt,'note',pk.note,'at',pk.eff,'st',pk.st,'pay_id',pk.pay_id) order by pk.eff desc, pk.id desc) from pk where venue_id=v.id),'[]'::jsonb)) z
+    from v) q),'[]'::jsonb));
+ end if;
+ if p_action = 'forPay' then
+  return jsonb_build_object('can', can, 'list', coalesce((select jsonb_agg(jsonb_build_object('id',k.id,'venue',v.name,'cnt',k.cnt)) from venue_packs k join venues v on v.id=k.venue_id where k.pay_id=(p_d->>'pay_id')::bigint),'[]'::jsonb),
+   'venues', coalesce((select jsonb_agg(name order by updated_at desc) from venues),'[]'::jsonb));
+ end if;
+ if p_action = 'add' then
+  if not (can or (nullif(p_d->>'pay_id','') is not null and exists(select 1 from pays where id=(p_d->>'pay_id')::bigint and applicant_id=me.id))) then return _err('회장·총무만 등록할 수 있습니다'); end if;
+  nm := left(trim(coalesce(p_d->>'venue','')),60);
+  if nm = '' or coalesce(nullif(p_d->>'cnt','')::int,0) = 0 or abs((p_d->>'cnt')::int) > 200 then return _err('구장과 횟수를 확인해 주세요'); end if;
+  insert into venues(name) values(nm) on conflict(name) do update set updated_at=now() returning id into vid;
+  insert into venue_packs(venue_id,cnt,note,pay_id,at,by_name) values(vid, (p_d->>'cnt')::int, left(coalesce(p_d->>'note',''),60), nullif(p_d->>'pay_id','')::bigint,
+   coalesce(nullif(p_d->>'at','')::date, (now() at time zone 'Asia/Shanghai')::date), me.name);
+  return jsonb_build_object('ok',true);
+ end if;
+ if p_action = 'del' then
+  if not can then return _err('회장·총무만 지울 수 있습니다'); end if;
+  delete from venue_packs where id=(p_d->>'id')::bigint; return jsonb_build_object('ok',true);
+ end if;
+ return _err('알 수 없는 요청');
+end $$;
+grant execute on function vc(text,text,jsonb) to anon, authenticated;
 -- 抖音 쇼츠 링크 기능 제거 (예전 패치로 만들어졌다면 정리)
 drop function if exists shorts(text,text,jsonb);
 drop table if exists shorts;

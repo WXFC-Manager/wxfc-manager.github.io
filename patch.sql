@@ -1,4 +1,4 @@
--- 패치: 결산 발행 결재(감사·회장 승인) + 월말 결산 알림 + 탈퇴 예정자(미납 3개월) + 총무 업무 …
+-- 패치: 회비 화면 오류 수정 · 가입일 바로잡기 + 결산 발행 결재(감사·회장 승인) + 월말 결산 알림 + 탈퇴 예정자(미납 3개월) + 총무 업무 …
 set search_path=public, extensions;
 -- ───── 총무 업무: 용품 현황 · 구매처 · 업무 안내 · 신입 지급품 (가입 승인 시 총무에게 알림) ─────
 alter table members add column if not exists kit_at timestamptz;
@@ -425,4 +425,8 @@ begin
  return jsonb_build_object('ok',true);
 end $$;
 grant execute on function settle(text,text,jsonb) to anon, authenticated;
+-- 가입일 바로잡기: 출범 때 한꺼번에 등록한 기존 회원은 '신입'이 아님 → 가입일 비움 (직접 넣은 가입일은 그대로)
+update members set joined_on = null
+ where joined_on = (created_at at time zone 'Asia/Shanghai')::date
+ and (created_at in (select created_at from members group by created_at having count(*) >= 5) or created_at < '2026-12-12');
 select '설치 완료' as result;

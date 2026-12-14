@@ -246,7 +246,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WXFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612141030';
+const APPVER = '202612141041';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -953,7 +953,7 @@ async function duesPage(){
       + r.pauses.map(z => `<div class="it"><div class="grow">${esc(z.name)}<div class="sub">${ymL(z.from)} ~ ${ymL(z.to)} 일시중단${z.reason ? ' · ' + esc(z.reason) : ''}</div></div></div>`).join('')) : ''}
     ${card('회원별 납부', r.list.map(x => { const st = x.status, lbl = DL[st] || st;
       const sub = st == '연납' ? `연회비 완납 ${yen(x.amount)} · ${fdt(x.at)}` : st == '납부' ? `${yen(x.amount)} · ${fdt(x.at)} · ${esc(x.by || '')}` : st == '면제' ? '이번 달만 면제'
-        : st == '면제대상' ? `회비 면제 대상${x.note ? ' · ' + esc(x.note) : ''}` : st == '일시중단' ? `${ymL(x.pause.from)} ~ ${ymL(x.pause.to)} 일시중단${x.pause.reason ? ' · ' + esc(x.pause.reason) : ''}` : '아직 납부 안 함';
+        : st == '면제대상' ? `회비 면제 대상${x.note ? ' · ' + esc(x.note) : ''}` : st == '일시중단' ? (x.pause ? `${ymL(x.pause.from)} ~ ${ymL(x.pause.to)} 일시중단${x.pause.reason ? ' · ' + esc(x.pause.reason) : ''}` : '이번 달 일시중단') : '아직 납부 안 함';
       const opts = ['미납','납부','면제', ...(r.year_amount > 0 || st == '연납' ? ['연납'] : [])];
       return `<div class="it"><div class="grow">${esc(x.name)}<div class="sub">${sub}</div></div>
       ${can ? `<div class="row" style="flex-wrap:nowrap"><select style="width:auto;margin:0;padding:7px 8px" onchange="setDue(${x.id},this.value,'${st}')">${opts.includes(st) ? '' : `<option selected disabled value="">${lbl}</option>`}${opts.map(o => `<option value="${o}" ${st == o ? 'selected' : ''}>${DL[o] || o}</option>`).join('')}</select><button class="btn b-ghost sm" onclick="duesMore(${x.id})">⋯</button></div>`
@@ -2235,7 +2235,7 @@ async function route(){
     // 화면을 지우지 않고 흐리게만 → 깜빡임 없음 (처음 열 때만 '불러오는 중…')
     if(first || !$('#app').firstElementChild) $('#app').innerHTML = '<div class="empty">불러오는 중…</div>'; else $('#app').classList.add('busy');
     await fn(...(h.match(re) || []).slice(1));
-  } catch(e){ if(TOKEN) $('#app').innerHTML = `<div class="empty">불러오지 못했습니다<br><br><button class="btn b-ghost sm" onclick="route()">다시 시도</button></div>` }
+  } catch(e){ console.error(e); if(TOKEN) $('#app').innerHTML = `<div class="empty">불러오지 못했습니다<div class="sub" style="margin:8px 0 0;font-size:12px;word-break:break-all">${esc(String((e && e.message) || e).slice(0, 160))}</div><br><button class="btn b-ghost sm" onclick="route()">다시 시도</button></div>` }
   finally { $('#app').classList.remove('busy'); loading = false; if(pending){ pending = false; route() } }
 }
 // 작성 중인 내용이 있으면 다른 화면으로 나가기 전에 확인 (아래 메뉴·뒤로·휴대폰 뒤로 버튼 모두)

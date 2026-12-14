@@ -1,4 +1,4 @@
--- WKFC 설치 3/3: setup.sql → setup2.sql 다음에 실행 (결산 결재 · 게스트 링크 · 연말 시상 · 추천인)
+-- WKFC 설치 3/3: setup.sql → setup2.sql 다음에 실행 (결산 결재 · 게스트 링크 · 연말 시상 · 추천인 · 평일 운동)
 -- 결산 발행 결재: 총무(또는 회장)가 월말·연말 결산 발행을 요청 → 감사 확인 + 회장 승인 → 전체 공지로 자동 발행
 -- 감사는 회장이 결산 화면에서 지정 (직책과 별개 · 1명). 감사가 없으면 회장 승인만으로 발행
 alter table members add column if not exists auditor boolean default false;
@@ -336,4 +336,118 @@ begin
   from members m join members r on r.id=m.referrer_id),'[]'::jsonb), 'can', me.role in ('회장','총무') or coalesce(me.dev,false));
 end $$;
 grant execute on function refs(text,text,jsonb) to anon, authenticated;
+-- 평일 운동(회원 모집): 회원 누구나 등록 · 갈게요/못 가요 · 모집 인원 · 시작 2시간 전 참여자 알림
+-- 정식 경기와 별개 — 연말 시상·MVP·출석 순위에 들어가지 않음. 비용은 운영진에게 따로 (장부에 넣지 않음)
+create table if not exists meetups(
+ id bigint generated always as identity primary key, title text not null, starts_at timestamptz not null, place text default '',
+ cap int, memo text default '', by_id bigint references members(id) on delete set null, by_name text,
+ canceled boolean default false, pre_sent boolean default false, created_at timestamptz default now());
+create table if not exists meetup_rsvps(
+ meetup_id bigint references meetups(id) on delete cascade, member_id bigint references members(id) on delete cascade,
+ status text not null, at timestamptz default now(), primary key(meetup_id, member_id));
+alter table meetups enable row level security;
+alter table meetup_rsvps enable row level security;
+
+create or replace function meetups(p_token text, p_action text, p_d jsonb default '{}')
+returns jsonb language plpgsql security definer set search_path=public, extensions as $$
+declare me members; staff boolean; x meetups; t timestamptz; n int; ids bigint[];
+begin
+ select m.* into me from sessions s join members m on m.id = s.member_id
+  where s.token::text = p_token and m.approved and s.created_at > now() - interval '180 days';
+ if me.id is null then return jsonb_build_object('err','다시 로그인해 주세요','auth',true); end if;
+ staff := me.role in ('회장','부회장','총무','감독','코치') or coalesce(me.dev,false);
+
+ if p_action = 'list' then
+  return jsonb_build_object('list', coalesce((select jsonb_agg(jsonb_build_object('id',u.id,'title',u.title,'starts_at',u.starts_at,'place',u.place,'cap',u.cap,
+    'by_name',u.by_name,'canceled',u.canceled,'past',u.starts_at < now() - interval '3 hours',
+    'yes',(select count(*) from meetup_rsvps r where r.meetup_id=u.id and r.status='참석'),
+    'mine',(select status from meetup_rsvps r where r.meetup_id=u.id and r.member_id=me.id)) order by u.starts_at)
+   from meetups u where u.starts_at > now() - interval '120 days' and u.starts_at < now() + interval '120 days'),'[]'::jsonb));
+ end if;
+
+ if p_action <> 'save' then
+  select * into x from meetups where id = (p_d->>'id')::bigint;
+  if x.id is null then return _err('없는 일정입니다'); end if;
+ end if;
+
+ if p_action = 'get' then
+  return jsonb_build_object('m', to_jsonb(x) - 'pre_sent', 'owner', x.by_id = me.id, 'staff', staff,
+   'mine', (select status from meetup_rsvps where meetup_id=x.id and member_id=me.id),
+   'yes', coalesce((select jsonb_agg(jsonb_build_object('name',m.name,'photo',m.photo) order by r.at) from meetup_rsvps r join members m on m.id=r.member_id where r.meetup_id=x.id and r.status='참석'),'[]'::jsonb),
+   'no', coalesce((select jsonb_agg(m.name order by r.at) from meetup_rsvps r join members m on m.id=r.member_id where r.meetup_id=x.id and r.status='불참'),'[]'::jsonb));
+ end if;
+
+ if p_action = 'save' then
+  if me.role = '게스트' then return _err('게스트는 이용할 수 없습니다'); end if;
+  t := nullif(p_d->>'starts_at','')::timestamptz;
+  if coalesce(trim(p_d->>'title'),'') = '' or t is null then return _err('제목과 날짜·시간을 넣어 주세요'); end if;
+  if t < now() - interval '1 hour' then return _err('지난 시간으로는 만들 수 없어요'); end if;
+  n := nullif(p_d->>'cap','')::int; if n is not null and (n < 2 or n > 60) then return _err('모집 인원은 2~60명'); end if;
+  if nullif(p_d->>'id','') is null then
+   insert into meetups(title,starts_at,place,cap,memo,by_id,by_name) values(left(trim(p_d->>'title'),40), t, left(coalesce(p_d->>'place',''),300), n, left(coalesce(p_d->>'memo',''),300), me.id, me.name) returning * into x;
+   insert into meetup_rsvps(meetup_id,member_id,status) values(x.id, me.id, '참석');
+   if coalesce((p_d->>'notify')::boolean, true) then
+    perform _notify(array(select unnest(_ids(null)) except select me.id), '🏃 평일 운동 모집: '||x.title,
+     to_char(x.starts_at at time zone 'Asia/Shanghai','MM/DD HH24:MI')||' · '||coalesce(nullif(x.place,''),'장소 미정')||' · 모집 '||me.name, '#/meetup/'||x.id);
+   end if;
+  else
+   select * into x from meetups where id=(p_d->>'id')::bigint;
+   if x.id is null or (x.by_id <> me.id and not staff) then return _err('모집한 사람만 고칠 수 있습니다'); end if;
+   update meetups set title=left(trim(p_d->>'title'),40), starts_at=t, place=left(coalesce(p_d->>'place',''),300), cap=n, memo=left(coalesce(p_d->>'memo',''),300),
+    pre_sent = case when t <> x.starts_at then false else pre_sent end where id=x.id returning * into x;
+   ids := array(select member_id from meetup_rsvps where meetup_id=x.id and status='참석' and member_id <> me.id);
+   perform _notify(ids, '평일 운동 내용 변경: '||x.title, to_char(x.starts_at at time zone 'Asia/Shanghai','MM/DD HH24:MI')||' · '||coalesce(nullif(x.place,''),'장소 미정'), '#/meetup/'||x.id);
+  end if;
+  return jsonb_build_object('ok',true,'id',x.id);
+ end if;
+
+ if p_action = 'rsvp' then
+  if x.canceled then return _err('취소된 일정입니다'); end if;
+  if x.starts_at < now() - interval '3 hours' then return _err('지난 일정입니다'); end if;
+  if p_d->>'status' not in ('참석','불참') then return _err('잘못된 선택'); end if;
+  if p_d->>'status' = '참석' and x.cap is not null and not exists(select 1 from meetup_rsvps where meetup_id=x.id and member_id=me.id and status='참석')
+     and (select count(*) from meetup_rsvps where meetup_id=x.id and status='참석') >= x.cap then return _err('모집 인원이 다 찼어요'); end if;
+  insert into meetup_rsvps(meetup_id,member_id,status) values(x.id, me.id, p_d->>'status')
+   on conflict(meetup_id,member_id) do update set status=excluded.status, at=now();
+  if p_d->>'status' = '참석' and x.by_id is not null and x.by_id <> me.id then perform _notify(array[x.by_id], x.title||' · 참여', me.name||'님이 참여해요', '#/meetup/'||x.id); end if;
+  return jsonb_build_object('ok',true);
+ end if;
+
+ if p_action in ('cancel','remind') then
+  if x.by_id is distinct from me.id and not staff then return _err('모집한 사람만 할 수 있습니다'); end if;
+  ids := array(select member_id from meetup_rsvps where meetup_id=x.id and status='참석' and member_id <> me.id);
+  if p_action = 'cancel' then
+   update meetups set canceled = true where id=x.id;
+   perform _notify(ids, '평일 운동 취소: '||x.title, to_char(x.starts_at at time zone 'Asia/Shanghai','MM/DD HH24:MI')||' 일정이 취소되었어요'||coalesce(' · '||nullif(trim(p_d->>'reason'),''),''), '#/meetup/'||x.id);
+  else
+   perform _notify(ids, '📣 '||x.title, left(coalesce(nullif(trim(p_d->>'msg'),''),'모집한 사람이 알림을 보냈어요'),150), '#/meetup/'||x.id);
+  end if;
+  return jsonb_build_object('ok',true,'n',cardinality(ids));
+ end if;
+
+ if p_action = 'del' then
+  if x.by_id is distinct from me.id and not staff then return _err('모집한 사람이나 운영진만 지울 수 있습니다'); end if;
+  delete from meetups where id=x.id; return jsonb_build_object('ok',true);
+ end if;
+ return _err('알 수 없는 요청');
+end $$;
+grant execute on function meetups(text,text,jsonb) to anon, authenticated;
+
+-- 시작 2시간 전 참여자 알림 (10분마다)
+create or replace function _meetup_tick() returns void language plpgsql security definer set search_path=public as $$
+declare x meetups;
+begin
+ for x in select * from meetups where not canceled and not pre_sent and starts_at > now() and starts_at <= now() + interval '2 hours' loop
+  perform _notify(array(select member_id from meetup_rsvps where meetup_id=x.id and status='참석'), '⏰ 곧 시작: '||x.title,
+   to_char(x.starts_at at time zone 'Asia/Shanghai','HH24:MI')||' · '||coalesce(nullif(x.place,''),'장소 미정'), '#/meetup/'||x.id);
+  update meetups set pre_sent = true where id=x.id;
+ end loop;
+exception when others then null;
+end $$;
+revoke all on function _meetup_tick() from public, anon, authenticated;
+do $cron3$ begin
+ create extension if not exists pg_cron with schema pg_catalog;
+ perform cron.schedule('wkfc-meetup', '*/10 * * * *', 'select public._meetup_tick()');
+exception when others then raise notice '평일 운동 알림 예약 실패: %', sqlerrm;
+end $cron3$;
 select '3/3 설치 완료' as result;

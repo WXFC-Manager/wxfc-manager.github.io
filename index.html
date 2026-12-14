@@ -247,7 +247,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WKFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612141449';
+const APPVER = '202612141504';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -1641,36 +1641,97 @@ const ZH = () => typeof LANG != 'undefined' && LANG == 'zh';
 const WDH = () => ZH() ? ['日','一','二','三','四','五','六'] : WD;
 document.addEventListener('click', e => { if(e.target && e.target.id == 'sreq'){ e.target.disabled = true; syncReq().catch(() => { e.target.disabled = false }) } });
 function calMove(n){ CMo += n; if(CMo < 0){ CMo = 11; CY-- } if(CMo > 11){ CMo = 0; CY++ } CSel = null; matchesPage() }
+let CF = 'all';  // 일정 보기: all · match(정식 경기) · meet(평일 운동)
 async function matchesPage(){
-  const r = await api('matches'), up = r.list.filter(m => !m.past), now = new Date();
+  const [r, mr] = await Promise.all([api('matches'), rpc('meetups', { p_token: TOKEN, p_action: 'list', p_d: {} }).catch(() => null)]), now = new Date();
+  const MU = ((mr && mr.list) || []).map(x => ({ ...x, mu: 1 }));
+  const L = [...(CF == 'meet' ? [] : r.list), ...(CF == 'match' ? [] : MU)].sort((a, b) => new Date(a.starts_at) - new Date(b.starts_at));
+  const up = L.filter(m => !m.past);
   if(CY == null){ CY = now.getFullYear(); CMo = now.getMonth() }
   const key = d => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`, byDay = {};
-  r.list.forEach(m => { const k = key(new Date(m.starts_at)); (byDay[k] = byDay[k] || []).push(m) });
-  const pad = new Date(CY, CMo, 1).getDay(), days = new Date(CY, CMo + 1, 0).getDate(), tk = key(now);
+  L.forEach(m => { const k = key(new Date(m.starts_at)); (byDay[k] = byDay[k] || []).push(m) });
+  const pad = new Date(CY, CMo, 1).getDay(), days = new Date(CY, CMo + 1, 0).getDate();
   let cells = '<div></div>'.repeat(pad);
   for(let d = 1; d <= days; d++){
-    const k = `${CY}-${CMo}-${d}`, n = (byDay[k] || []).length, w = (pad + d - 1) % 7, on = CSel == k;
-    cells += `<div onclick="CSel='${k}';matchesPage()" style="aspect-ratio:1;border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;font-size:14px;${on ? 'background:var(--navy);color:#fff;' : k == tk ? 'background:var(--soft);' : ''}${!on && w == 0 ? 'color:#C62828;' : ''}${!on && w == 6 ? 'color:#1957A6;' : ''}">
-      <span style="font-weight:${n ? 800 : 400}">${d}</span><span style="width:6px;height:6px;border-radius:50%;margin-top:3px;background:${n ? (on ? '#fff' : 'var(--green)') : 'transparent'}"></span></div>`;
+    const k = `${CY}-${CMo}-${d}`, its = byDay[k] || [], n = its.length, on = CSel == k, hm1 = its.some(x => !x.mu), hm2 = its.some(x => x.mu);
+    const dot = c => `<span style="width:6px;height:6px;border-radius:50%;background:${on ? '#fff' : c}"></span>`;
+    cells += `<div onclick="CSel='${k}';matchesPage()" style="aspect-ratio:1;border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;font-size:14px;${on ? 'background:var(--ink);color:#fff' : ''}">
+      <span style="font-weight:${n ? 800 : 400}">${d}</span><span style="display:flex;gap:3px;height:6px;margin-top:3px">${hm1 ? dot('var(--green)') : ''}${hm2 ? dot('#2F6FEB') : ''}</span></div>`;
   }
   const ym = ZH() ? `${CY}年 ${CMo + 1}月` : `${CY}년 ${CMo + 1}월`;
   const sd = CSel ? CSel.split('-') : null, sl = sd ? (ZH() ? `${+sd[1] + 1}月 ${sd[2]}日` : `${+sd[1] + 1}월 ${sd[2]}일`) : '';
-  const row = m => `<a class="card" style="display:flex;gap:12px;align-items:center" href="#/match/${m.id}">${dateBox(m.starts_at)}
-      <div class="grow"><div style="font-weight:700">${esc(m.title)}${m.opponent ? ' vs ' + esc(m.opponent) : ''}</div>
+  const mrow = m => `<a class="card" style="display:flex;gap:12px;align-items:center" href="#/match/${m.id}">${dateBox(m.starts_at)}
+      <div class="grow">${CF == 'all' ? '<span class="tag t-no" style="font-size:11px">정식 경기</span>' : ''}<div style="font-weight:700">${esc(m.title)}${m.opponent ? ' vs ' + esc(m.opponent) : ''}</div>
       <div class="sub">${hm(m.starts_at)} · ${esc(m.venue || '구장 미정')} · ${esc(m.format)}</div>
       ${m.canceled ? '<div class="sub" style="color:#B3101E;font-weight:700">경기 취소</div>' : ATTEND ? `<div class="sub">참석 <b style="color:var(--ink)">${m.yes}</b>${m.gy ? ` + 게스트 ${m.gy}` : ''}명</div>` : ''}</div>
       ${!ATTEND || m.canceled ? '<span class="link">›</span>' : m.mine ? tag(m.mine) : m.past ? '' : '<span class="tag t-wait">출책 ›</span>'}</a>`;
-  V(`<div class="card"><div class="ct"><button class="btn b-ghost sm" onclick="calMove(-1)">‹</button><span>${ym}</span><button class="btn b-ghost sm" onclick="calMove(1)">›</button></div>
+  const urow = m => `<a class="card" style="display:flex;gap:12px;align-items:center" href="#/meetup/${m.id}">${dateBox(m.starts_at)}
+      <div class="grow"><span class="tag" style="font-size:11px;background:#E8F0FE;color:#1A4FB8">평일 운동</span><div style="font-weight:700">${esc(m.title)}</div>
+      <div class="sub">${hm(m.starts_at)} · ${esc((m.place || '장소 미정').split('\n')[0].slice(0, 24))} · 모집 ${esc(m.by_name || '')}</div>
+      ${m.canceled ? '<div class="sub" style="color:#B3101E;font-weight:700">취소됨</div>' : `<div class="sub">참여 <b style="color:var(--ink)">${m.yes}</b>${m.cap ? ' / ' + m.cap : ''}명${m.cap && m.yes >= m.cap ? ' · 마감' : ''}</div>`}</div>
+      ${m.mine == '참석' ? '<span class="tag t-ok">갈게요</span>' : m.mine == '불참' ? '<span class="tag">못 가요</span>' : m.past || m.canceled ? '' : '<span class="tag t-wait">참여 ›</span>'}</a>`;
+  const row = m => m.mu ? urow(m) : mrow(m);
+  const seg = [['all','전체'],['match','정식 경기'],['meet','평일 운동']].map(([k, t]) => `<button class="${CF == k ? 'on' : ''}" onclick="CF='${k}';matchesPage()">${t}</button>`).join('');
+  V(`<div class="seg" style="margin-bottom:12px">${seg}</div>
+    <div class="card"><div class="ct"><button class="btn b-ghost sm" onclick="calMove(-1)">‹</button><span>${ym}</span><button class="btn b-ghost sm" onclick="calMove(1)">›</button></div>
       <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center;font-size:12px;color:#636E7B;margin-bottom:4px" data-nt>${WDH().map(w => `<div>${w}</div>`).join('')}</div>
       <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center" data-nt>${cells}</div>
-      <div class="hint" style="margin-top:8px">초록 점이 있는 날을 누르면 그날 경기를 볼 수 있습니다.</div></div>
-    ${CSel ? `<div class="ct" style="margin:16px 4px 10px" data-nt>${sl}</div>${(byDay[CSel] || []).map(row).join('') || empty('이 날은 경기가 없습니다')}` : ''}
-    <div class="ct" style="margin:20px 4px 10px">다가오는 경기</div>${up.map(row).join('') || empty('예정된 경기가 없습니다')}
+      <div class="hint" style="margin-top:8px"><span style="color:var(--green)">●</span> 정식 경기 · <span style="color:#2F6FEB">●</span> 평일 운동 — 날짜를 누르면 그날 일정을 볼 수 있어요.</div></div>
+    ${CSel ? `<div class="ct" style="margin:16px 4px 10px" data-nt>${sl}</div>${(byDay[CSel] || []).map(row).join('') || empty('이 날은 일정이 없습니다')}` : ''}
+    <div class="ct" style="margin:20px 4px 10px">다가오는 일정</div>${up.map(row).join('') || empty('예정된 일정이 없습니다')}
     ${ATTEND ? '<a class="btn b-ghost" style="text-align:center;margin-top:16px" href="#/attend-rank">연간 출석 순위 ›</a>' : ''}
     <a class="btn b-ghost" style="text-align:center;margin-top:${ATTEND ? 8 : 16}px" href="#/opps">상대팀 공략 ›</a>
     <a class="btn b-ghost" style="text-align:center;margin-top:8px" href="#/videos">경기 영상 보기 ›</a>
-    ${isStaff() ? '<div class="fabs"><a class="fab" href="#/match/new">+ 경기 등록</a></div>' : ''}`);
+    <div class="fabs">${ME.role != '게스트' ? '<a class="fab" href="#/meetup/new" style="background:#2F6FEB;box-shadow:0 8px 20px rgba(47,111,235,.28)">+ 평일 운동 모집</a>' : ''}${isStaff() ? '<a class="fab" href="#/match/new">+ 경기 등록</a>' : ''}</div>`);
 }
+// ───── 평일 운동 (회원 모집 · 연말 시상·MVP 제외) ─────
+const muApi = (action, d = {}) => rpc('meetups', { p_token: TOKEN, p_action: action, p_d: d }).then(r => { if(r && r.err){ toast(r.err); throw new Error(r.err) } return r });
+const MU_COST = '비용이 있으면 운영진에게 말씀해 주세요';
+async function meetupForm(id){
+  let m = { title: '', starts_at: '', place: '', cap: '', memo: '' };
+  if(id){ try { const g = await muApi('get', { id: +id }); if(!g.owner && !g.staff){ toast('모집한 사람만 고칠 수 있어요'); return location.replace('#/meetup/' + id) } m = g.m } catch(_){ return } }
+  const loc = v => { if(!v) return ''; const d = new Date(new Date(v).getTime() + 8 * 3600e3); return d.toISOString().slice(0, 16) };
+  V(`<div class="hero"><div class="ht" style="font-size:22px">${id ? '평일 운동 고치기' : '평일 운동 모집'}</div><div class="hs">회원 누구나 올릴 수 있어요 · 연말 시상·MVP 투표에는 들어가지 않아요</div></div>
+    <div class="card"><label>제목</label><input id="mt" maxlength="40" value="${esc(m.title)}" placeholder="예) 퇴근 후 풋살">
+      <label>날짜·시간</label><input id="md" type="datetime-local" value="${loc(m.starts_at)}">
+      <label>장소</label><textarea id="mp" rows="2" maxlength="300" placeholder="구장 이름 또는 위챗 위치 붙여넣기">${esc(m.place || '')}</textarea>
+      <label>모집 인원 (선택)</label><input id="mc" type="number" inputmode="numeric" min="2" max="60" value="${m.cap || ''}" placeholder="비우면 제한 없음">
+      <label>한마디 (선택)</label><textarea id="mm" rows="2" maxlength="300" placeholder="예) 풋살화 필수">${esc(m.memo || '')}</textarea>
+      ${id ? '' : '<label style="display:flex;align-items:center;gap:8px;color:var(--ink);font-size:15px;margin-top:12px"><input type="checkbox" id="mn" checked style="width:20px;height:20px;margin:0"> 전체 회원에게 알림 보내기</label>'}
+      <div class="hint" style="margin-top:10px">💰 ${MU_COST}</div>
+      <button class="btn" id="ms">${id ? '저장' : '모집 올리기'}</button></div>`);
+  $('#ms').onclick = async () => { const v = $('#md').value; if(!$('#mt').value.trim() || !v) return toast('제목과 날짜·시간을 넣어 주세요');
+    try { const r = await muApi('save', { id: id ? +id : '', title: $('#mt').value.trim(), starts_at: v + ':00+08:00', place: $('#mp').value.trim(), cap: $('#mc').value.trim(), memo: $('#mm').value.trim(), notify: $('#mn') ? $('#mn').checked : false });
+      toast(id ? '저장했어요' : '모집을 올렸어요'); location.replace('#/meetup/' + r.id) } catch(_){} };
+}
+async function meetupDetail(id){
+  let g; try { g = await muApi('get', { id: +id }) } catch(_){ return V(empty('없는 일정입니다')) }
+  const m = g.m, d = new Date(m.starts_at), past = d < new Date(Date.now() - 3 * 3600e3), full = m.cap && g.yes.length >= m.cap, mng = g.owner || g.staff;
+  V(`<div class="hero"><span class="tag" style="background:#E8F0FE;color:#1A4FB8">평일 운동 · ${m.canceled ? '취소됨' : past ? '지난 일정' : full ? '마감' : '모집 중'}</span>
+      <h1 class="ht" style="font-size:23px;margin:10px 0 0">${d.getMonth()+1}/${d.getDate()}(${WD[d.getDay()]}) ${hm(m.starts_at)} ${esc(m.title)}</h1>
+      <div class="hs" style="margin-top:4px">모집 ${esc(m.by_name || '')}${m.cap ? ` · ${m.cap}명 모집` : ''}</div>
+      ${m.place ? `<div style="display:flex;align-items:center;gap:10px;margin-top:12px;background:var(--soft);border-radius:12px;padding:10px 12px"><div class="grow txt" style="font-size:14px;line-height:1.5">${esc(m.place)}</div>
+        <button class="btn b-ghost sm" style="width:auto;margin:0;white-space:nowrap;background:#fff" onclick="copyText(${esc(JSON.stringify(m.place))})">주소 복사</button></div>` : ''}
+      ${m.memo ? `<div class="txt" style="margin-top:12px;background:var(--soft);border-radius:10px;padding:10px 12px">${esc(m.memo)}</div>` : ''}
+      <div class="hint" style="margin-top:10px">💰 ${MU_COST}</div></div>
+    <div id="muwx"></div>
+    ${!m.canceled && !past ? `<div class="card"><div class="ct"><span>참여할까요?</span></div>
+      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">${[['참석','갈게요','y'],['불참','못 가요','n']].map(([st, t, c]) => `<button class="rsv ${g.mine == st ? 'on ' + c : ''}" onclick="muRsvp(${m.id},'${st}')"><b>${t}</b></button>`).join('')}</div>
+      ${full && g.mine != '참석' ? '<div class="hint" style="margin-top:8px">모집 인원이 다 찼어요</div>' : ''}</div>` : ''}
+    <div class="card"><div class="ct"><span>참여 ${g.yes.length}${m.cap ? ' / ' + m.cap : ''}명</span></div>
+      ${g.yes.map(x => `<div class="it">${avi(x.photo, 32)}<div class="grow">${esc(x.name)}</div></div>`).join('') || '<div class="sub">아직 없어요</div>'}
+      ${g.no.length ? `<div class="sub" style="margin-top:10px">못 가요 · ${g.no.map(esc).join(', ')}</div>` : ''}</div>
+    ${mng && !m.canceled ? `<div class="card"><div class="ct"><span>${g.owner ? '모집한 사람 메뉴' : '운영진 메뉴'}</span></div>
+      ${!past ? `<a class="btn b-ghost" style="text-align:center" href="#/meetup/edit/${m.id}">내용 고치기</a><button class="btn b-ghost" id="mur">참여자에게 알림 보내기</button><button class="btn b-ghost" id="muc" style="color:#B3101E">모집 취소</button>` : ''}
+      ${g.staff || g.owner ? '<button class="btn b-ghost" id="mux" style="color:var(--sub)">일정 지우기</button>' : ''}</div>` : (mng ? '<button class="btn b-ghost" id="mux" style="color:var(--sub)">일정 지우기</button>' : '')}
+    <button class="btn" id="mush">위챗에 공유할 문구 복사</button>`);
+  if(!m.canceled && !past) wxFill('#muwx', m.starts_at, true);
+  $('#mush').onclick = () => copyText(`🏃 평일 운동 모집: ${m.title}\n${d.getMonth()+1}/${d.getDate()}(${WD[d.getDay()]}) ${hm(m.starts_at)}\n${m.place || '장소 미정'}${m.cap ? `\n모집 ${m.cap}명 (현재 ${g.yes.length}명)` : `\n현재 ${g.yes.length}명 참여`}${m.memo ? '\n' + m.memo : ''}\n\n앱 [일정]에서 '갈게요'를 눌러 주세요 👉 ${location.origin}${location.pathname}#/meetup/${m.id}`);
+  if($('#mur')) $('#mur').onclick = async () => { const v = await ask('참여자에게 보낼 말', { inputs: [{ ph: '예) 10분 늦게 시작해요' }], ok: '보내기' }); if(v === null) return; try { const r = await muApi('remind', { id: m.id, msg: v }); toast(`${r.n}명에게 보냈어요`) } catch(_){} };
+  if($('#muc')) $('#muc').onclick = async () => { const v = await ask('모집을 취소할까요?', { inputs: [{ ph: '취소 이유 (선택)' }], ok: '모집 취소', danger: true }); if(v === null) return; try { await muApi('cancel', { id: m.id, reason: v }); toast('취소하고 참여자에게 알렸어요') } catch(_){} meetupDetail(id) };
+  if($('#mux')) $('#mux').onclick = async () => { if(!await ask('이 일정을 지울까요?', { msg: '참여 기록도 함께 지워져요.', ok: '지우기', danger: true })) return; try { await muApi('del', { id: m.id }); toast('지웠어요'); location.replace('#/matches') } catch(_){} };
+}
+async function muRsvp(id, st){ try { await muApi('rsvp', { id, status: st }); toast(st == '참석' ? '참여했어요' : '못 간다고 표시했어요') } catch(_){} meetupDetail(id) }
 // 상대팀 공략: 팀 목록 (운영진은 팀 추가·저장된 구장 정리)
 let OPPS = [];
 async function oppsPage(){
@@ -2355,7 +2416,7 @@ const ROUTES = [
   [/^#\/meets$/, meets, 'meet'], [/^#\/meet\/new$/, meetNew, 'meet'], [/^#\/meet\/(\d+)$/, meetDetail, 'meet'],
   [/^#\/vote\/(\d+)$/, votePage, 'meet'],
   [/^#\/matches$/, matchesPage, 'match'], [/^#\/attend-rank$/, attendRank, 'match'], [/^#\/opps$/, oppsPage, 'match'], [/^#\/ops$/, () => { OPS_EDIT = false; return opsPage() }, 'home'], [/^#\/opp\/(\d+)$/, oppPage, 'match'], [/^#\/videos$/, videosPage, 'match'], [/^#\/video\/(\d+)$/, videoPage, 'match'], [/^#\/match\/new$/, () => matchForm(), 'match'],
-  [/^#\/match\/edit\/(\d+)$/, matchForm, 'match'], [/^#\/match\/(\d+)$/, matchDetail, 'match'],
+  [/^#\/meetup\/new$/, () => meetupForm(), 'match'], [/^#\/meetup\/edit\/(\d+)$/, meetupForm, 'match'], [/^#\/meetup\/(\d+)$/, meetupDetail, 'match'], [/^#\/match\/edit\/(\d+)$/, matchForm, 'match'], [/^#\/match\/(\d+)$/, matchDetail, 'match'],
   [/^#\/notices$/, () => noticesPage(), 'home'], [/^#\/notices\/new$/, () => noticesPage('new'), 'home'], [/^#\/notices\/edit\/(\d+)$/, id => noticesPage('edit', id), 'home'],
   [/^#\/notice\/(\d+)$/, noticePage, 'home'], [/^#\/signups\/(\d+)$/, signupsPage, 'home'],
   [/^#\/election\/new$/, () => electionNew(), 'home'], [/^#\/election\/(\d+)$/, electionPage, 'home'],

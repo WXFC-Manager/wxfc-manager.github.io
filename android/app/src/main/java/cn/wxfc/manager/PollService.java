@@ -26,8 +26,8 @@ import org.json.JSONObject;
 
 /**
  * 중국에서는 구글 푸시(FCM)가 막혀 있어서, 앱이 1분마다 서버에 새 알림이 있는지 직접 확인합니다.
- * 휴대폰이 앱을 끄지 않도록 '알림 대기 중' 표시를 띄운 채(포그라운드 서비스) 동작합니다.
- * 화면이 꺼지면 휴대폰이 잠들어 일반 대기(sleep)가 멈추므로, 시스템 알람(AlarmManager)이 휴대폰을 깨워 확인합니다.
+ * 상단에 항상 떠 있는 '대기 중' 표시 없이, 시스템 알람(AlarmManager)이 휴대폰을 깨워 확인하고 새 알림만 팝업으로 띄웁니다.
+ * (예전 버전의 포그라운드 서비스는 더 이상 시작하지 않음 — 클래스는 업데이트 호환용으로만 남김)
  * (화면이 꺼진 절전 상태에서는 안드로이드 규칙상 최소 몇 분 간격으로만 깨울 수 있습니다)
  */
 public class PollService extends Service {
@@ -35,29 +35,26 @@ public class PollService extends Service {
   static final int ID_RUN = 1, ID_RELOGIN = 999_999;
   private static final int MAX_BODY = 1 << 20;  // 응답 최대 1MB (비정상 응답 방지)
 
+  /** 알림 확인 시작: 상단에 '대기 중' 표시 없이, 시스템 알람이 1분마다(절전 중엔 몇 분마다) 깨워 확인 */
   static void start(Context c) {
-    Intent i = new Intent(c, PollService.class);
-    if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
+    final Context app = c.getApplicationContext();
+    channels(app);
+    NotificationManager nm = app.getSystemService(NotificationManager.class);
+    if (nm != null) { nm.cancel(ID_RUN); if (Build.VERSION.SDK_INT >= 26) nm.deleteNotificationChannel(CH_RUN); }  // 예전 '알림 대기 중' 표시 지우기
+    try { app.stopService(new Intent(app, PollService.class)); } catch (Exception ignored) { }
+    if (Store.token(app) == null) { cancel(app); return; }
+    new Thread(() -> { try { pollOnce(app); } catch (Exception ignored) { } }, "wxfc-poll").start();
+    schedule(app);
   }
   static void stop(Context c) { cancel(c); c.stopService(new Intent(c, PollService.class)); }
 
   @Override public void onCreate() { super.onCreate(); channels(this); }
 
   @Override public int onStartCommand(Intent intent, int flags, int startId) {
-    Notification n = new Notification.Builder(this, CH_RUN)
-        .setSmallIcon(R.drawable.ic_stat)
-        .setContentTitle("WXFC 알림 대기 중")
-        .setContentText("새 결재·요청이 오면 알려 드립니다")
-        .setOngoing(true)
-        .setContentIntent(open(this, null, 0))
-        .build();
-    if (Build.VERSION.SDK_INT >= 34) startForeground(ID_RUN, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-    else startForeground(ID_RUN, n);
-    if (Store.token(this) == null) { cancel(this); stopSelf(); return START_NOT_STICKY; }
-    final Context app = getApplicationContext();
-    new Thread(() -> { try { pollOnce(app); } catch (Exception ignored) { } }, "wxfc-poll").start();
-    schedule(this);
-    return START_STICKY;
+    // 예전 버전이 남긴 서비스가 다시 켜지면: 알람 방식으로 넘기고 바로 종료 (상단 고정 표시 없음)
+    schedule(getApplicationContext());
+    stopSelf();
+    return START_NOT_STICKY;
   }
 
   /** 다음 확인 예약 (1분 뒤 · 절전 상태에서도 깨움) */
@@ -166,9 +163,6 @@ public class PollService extends Service {
 
   static void channels(Context c) {
     NotificationManager nm = c.getSystemService(NotificationManager.class);
-    NotificationChannel run = new NotificationChannel(CH_RUN, "알림 대기 (항상 표시)", NotificationManager.IMPORTANCE_MIN);
-    run.setShowBadge(false);
-    nm.createNotificationChannel(run);
     NotificationChannel al = new NotificationChannel(CH_ALERT, "결재·요청 알림", NotificationManager.IMPORTANCE_HIGH);
     al.enableVibration(true);
     al.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);

@@ -1,0 +1,374 @@
+-- WXFC 설치 3/3: setup.sql → setup2.sql 다음에 실행 (결산 결재 · 게스트 링크 · 연말 시상 · 추천인 · 抖音 쇼츠)
+-- 결산 발행 결재: 총무(또는 회장)가 월말·연말 결산 발행을 요청 → 감사 확인 + 회장 승인 → 전체 공지로 자동 발행
+-- 감사는 회장이 결산 화면에서 지정 (직책과 별개 · 1명). 감사가 없으면 회장 승인만으로 발행
+alter table members add column if not exists auditor boolean default false;
+create table if not exists settle_pubs(
+ id bigint generated always as identity primary key,
+ period text not null, title text, body text, status text default '대기',
+ req_id bigint, req_name text, req_at timestamptz default now(),
+ ok_audit text, ok_audit_at timestamptz, ok_boss text, ok_boss_at timestamptz,
+ reason text, notice_id bigint, done_at timestamptz);
+alter table settle_pubs enable row level security;
+create index if not exists settle_pubs_period on settle_pubs(period, id desc);
+
+create or replace function settle(p_token text, p_action text, p_d jsonb default '{}')
+returns jsonb language plpgsql security definer set search_path=public, extensions as $$
+declare me members; s settle_pubs; aud members; is_aud boolean; is_boss boolean; can_req boolean; nid bigint; lnk text;
+begin
+ select m.* into me from sessions x join members m on m.id = x.member_id
+  where x.token::text = p_token and m.approved and x.created_at > now() - interval '180 days';
+ if me.id is null then return jsonb_build_object('err','다시 로그인해 주세요','auth',true); end if;
+ select * into aud from members where auditor and approved and left_at is null order by id limit 1;
+ is_aud := coalesce(me.auditor,false) and me.left_at is null;
+ is_boss := me.role = '회장' or (coalesce(me.dev,false) and not exists(select 1 from members where role='회장' and approved and not coalesce(dev,false) and id <> me.id));
+ can_req := me.role in ('회장','총무') or coalesce(me.dev,false);
+
+ if p_action = 'mine' then  -- 홈: 내가 승인할 결산
+  return jsonb_build_object('list', coalesce((select jsonb_agg(jsonb_build_object('id',id,'period',period,'title',title) order by id) from settle_pubs
+   where status='대기' and ((is_aud and ok_audit is null) or (is_boss and ok_boss is null and (ok_audit is not null or aud.id is null)))),'[]'::jsonb));
+ end if;
+
+ if p_action = 'auditor' then  -- 회장이 감사 지정/해제
+  if not is_boss then return _err('회장만 감사를 지정할 수 있습니다'); end if;
+  update members set auditor = false where auditor and id is distinct from nullif(p_d->>'id','')::bigint;
+  if nullif(p_d->>'id','') is not null then
+   update members set auditor = true where id = (p_d->>'id')::bigint and approved and left_at is null;
+   perform _notify(array[(p_d->>'id')::bigint], '감사로 지정되었어요', '월말·연말 결산은 감사 확인 후 발행돼요', '#/report');
+  end if;
+  return jsonb_build_object('ok',true);
+ end if;
+
+ if p_action = 'get' then
+  select * into s from settle_pubs where period = p_d->>'period' order by id desc limit 1;
+  return jsonb_build_object('pub', case when s.id is null then null else to_jsonb(s) end,
+   'auditor', case when aud.id is null then null else jsonb_build_object('id',aud.id,'name',aud.name) end,
+   'boss', (select name from members where role='회장' and approved and left_at is null order by id limit 1),
+   'me', jsonb_build_object('aud',is_aud,'boss',is_boss,'req',can_req),
+   'members', case when is_boss then coalesce((select jsonb_agg(jsonb_build_object('id',id,'name',name,'role',role) order by name) from members
+     where approved and left_at is null and not coalesce(dev,false) and role <> '게스트'),'[]'::jsonb) end);
+ end if;
+
+ if p_action = 'request' then
+  if not can_req then return _err('회장·총무만 발행을 요청할 수 있습니다'); end if;
+  if coalesce(p_d->>'period','') !~ '^\d{4}(-\d{2})?$' or coalesce(trim(p_d->>'body'),'') = '' then return _err('결산 내용이 없습니다'); end if;
+  update settle_pubs set status='취소', done_at=now() where period=p_d->>'period' and status='대기';
+  insert into settle_pubs(period, title, body, req_id, req_name, ok_boss, ok_boss_at)
+   values(p_d->>'period', left(trim(p_d->>'title'),100), left(p_d->>'body',5000), me.id, me.name,
+    case when is_boss then me.name end, case when is_boss then now() end) returning * into s;
+ elsif p_action in ('approve','reject','cancel') then
+  select * into s from settle_pubs where id = (p_d->>'id')::bigint for update;
+  if s.id is null or s.status <> '대기' then return _err('이미 처리된 요청입니다'); end if;
+  if p_action = 'cancel' then
+   if s.req_id <> me.id and not is_boss then return _err('요청한 사람이나 회장만 취소할 수 있습니다'); end if;
+   update settle_pubs set status='취소', done_at=now() where id=s.id; return jsonb_build_object('ok',true);
+  end if;
+  if not ((is_aud and s.ok_audit is null) or (is_boss and s.ok_boss is null)) then return _err('지금은 승인할 차례가 아닙니다'); end if;
+  if is_boss and not is_aud and s.ok_audit is null and aud.id is not null and p_action = 'approve' then return _err('감사 확인이 먼저 필요합니다'); end if;
+  if p_action = 'reject' then
+   update settle_pubs set status='반려', reason=left(coalesce(nullif(trim(p_d->>'reason'),''),'사유 없음'),300), done_at=now() where id=s.id;
+   perform _notify(array[s.req_id], '결산 발행 반려', s.title||' · '||me.name||': '||left(coalesce(nullif(trim(p_d->>'reason'),''),'사유 없음'),100), '#/report/'||s.period);
+   return jsonb_build_object('ok',true);
+  end if;
+  update settle_pubs set ok_audit = case when is_aud and ok_audit is null then me.name else ok_audit end,
+   ok_audit_at = case when is_aud and ok_audit is null then now() else ok_audit_at end,
+   ok_boss = case when is_boss and ok_boss is null and (ok_audit is not null or is_aud or aud.id is null) then me.name else ok_boss end,
+   ok_boss_at = case when is_boss and ok_boss is null and (ok_audit is not null or is_aud or aud.id is null) then now() else ok_boss_at end
+   where id=s.id returning * into s;
+ else return _err('알 수 없는 요청');
+ end if;
+
+ lnk := '#/report/'||s.period;
+ if s.ok_boss is not null and (s.ok_audit is not null or aud.id is null) then  -- 승인 완료 → 공지 발행
+  insert into notices(title, body, by_name) values(s.title,
+   s.body||E'\n\n✅ 확인: '||concat_ws(' · ', case when s.ok_audit is not null then '감사 '||s.ok_audit end, '회장 '||s.ok_boss), s.req_name) returning id into nid;
+  update settle_pubs set status='발행', notice_id=nid, done_at=now() where id=s.id;
+  perform _notify(_ids(null), '📊 '||s.title, '감사·회장 확인을 마친 결산이 공지로 올라왔어요', '#/notice/'||nid);
+  if s.req_id <> me.id then perform _notify(array[s.req_id], '결산 발행 완료', s.title, '#/notice/'||nid); end if;
+  return jsonb_build_object('ok',true,'published',true,'notice',nid);
+ end if;
+ if s.ok_audit is null and aud.id is not null then
+  perform _notify(array[aud.id], '결산 확인 요청 (감사)', s.title||' · '||s.req_name||' 요청', lnk);
+ else
+  perform _notify(_ids(array['회장']), '결산 발행 승인 요청', s.title||case when s.ok_audit is not null then ' · 감사 확인 완료' else '' end, lnk);
+ end if;
+ return jsonb_build_object('ok',true);
+end $$;
+grant execute on function settle(text,text,jsonb) to anon, authenticated;
+-- 게스트 신청 링크: 회원 누구나 경기 링크를 공유 → 게스트가 로그인 없이 이름·연락처로 신청(바로 확정) → 운영진 알림
+alter table matches add column if not exists guest_key text;
+create table if not exists guest_regs(
+ id bigint generated always as identity primary key,
+ match_id bigint references matches(id) on delete cascade, name text not null, contact text, note text,
+ cancel_key uuid default gen_random_uuid(), created_at timestamptz default now());
+alter table guest_regs enable row level security;
+create index if not exists guest_regs_match on guest_regs(match_id);
+
+-- 공개용(로그인 없음): 링크 키로만 접근
+create or replace function guest_pub(p_action text, p_d jsonb default '{}')
+returns jsonb language plpgsql security definer set search_path=public, extensions as $$
+declare m matches; g guest_regs; k text := coalesce(p_d->>'key',''); mid bigint; nm text; ct text; nt text;
+begin
+ if k !~ '^\d{1,12}-[a-z0-9]{10,40}$' then return jsonb_build_object('err','잘못된 링크입니다'); end if;
+ mid := split_part(k,'-',1)::bigint;
+ select * into m from matches where id = mid and guest_key = split_part(k,'-',2);
+ if m.id is null then return jsonb_build_object('err','없거나 닫힌 링크입니다'); end if;
+ if p_action = 'get' then
+  return jsonb_build_object('m', jsonb_build_object('title',m.title,'opponent',m.opponent,'starts_at',m.starts_at,'venue',m.venue,'address',m.address,
+    'format',m.format,'canceled',coalesce(m.canceled,false),'deadline',coalesce(m.deadline,m.starts_at),'open', now() < coalesce(m.deadline,m.starts_at) and not coalesce(m.canceled,false)),
+   'yes', (select count(*) from attends where match_id=m.id and status='참석'),
+   'guests', (select coalesce(sum(jsonb_array_length(coalesce(guests,'[]'))),0) from attends where match_id=m.id and status='참석') + (select count(*) from guest_regs where match_id=m.id),
+   'mine', coalesce((select jsonb_agg(jsonb_build_object('name',name,'ck',cancel_key)) from guest_regs where match_id=m.id
+     and cancel_key::text in (select jsonb_array_elements_text(case when jsonb_typeof(p_d->'cks')='array' then p_d->'cks' else '[]' end))),'[]'::jsonb));
+ end if;
+ if p_action = 'join' then
+  if coalesce(m.canceled,false) then return jsonb_build_object('err','취소된 경기입니다'); end if;
+  if now() >= coalesce(m.deadline,m.starts_at) then return jsonb_build_object('err','신청이 마감되었습니다'); end if;
+  nm := trim(coalesce(p_d->>'name','')); ct := trim(coalesce(p_d->>'contact','')); nt := left(trim(coalesce(p_d->>'note','')),40);
+  if length(nm) not between 1 and 20 then return jsonb_build_object('err','이름을 1~20자로 적어 주세요'); end if;
+  if length(ct) not between 2 and 40 then return jsonb_build_object('err','위챗 ID나 전화번호를 적어 주세요'); end if;
+  if (select count(*) from guest_regs where match_id=m.id) >= 30 then return jsonb_build_object('err','신청 인원이 가득 찼습니다'); end if;
+  select * into g from guest_regs where match_id=m.id and lower(contact)=lower(ct);
+  if g.id is not null then update guest_regs set name=nm, note=nt where id=g.id returning * into g;
+  else insert into guest_regs(match_id,name,contact,note) values(m.id,nm,ct,nt) returning * into g;
+   perform _notify(_ids(array['회장','부회장','총무','감독','코치']), '🙋 게스트 신청: '||nm,
+    to_char(m.starts_at at time zone 'Asia/Shanghai','MM/DD HH24:MI')||' '||coalesce(m.title,'')||case when nt<>'' then ' · '||nt else '' end, '#/match/'||m.id);
+  end if;
+  return jsonb_build_object('ok',true,'ck',g.cancel_key,'name',g.name);
+ end if;
+ if p_action = 'cancel' then
+  delete from guest_regs where match_id=m.id and cancel_key::text = p_d->>'ck' returning * into g;
+  if g.id is null then return jsonb_build_object('err','이미 취소되었습니다'); end if;
+  perform _notify(_ids(array['회장','부회장','총무','감독','코치']), '게스트 신청 취소: '||g.name, to_char(m.starts_at at time zone 'Asia/Shanghai','MM/DD HH24:MI')||' '||coalesce(m.title,''), '#/match/'||m.id);
+  return jsonb_build_object('ok',true);
+ end if;
+ return jsonb_build_object('err','알 수 없는 요청');
+end $$;
+grant execute on function guest_pub(text,jsonb) to anon, authenticated;
+
+-- 회원용: 링크 만들기·명단(연락처는 운영진만)·삭제(운영진) + 시작하기 체크리스트 상태
+create or replace function guests(p_token text, p_action text, p_d jsonb default '{}')
+returns jsonb language plpgsql security definer set search_path=public, extensions as $$
+declare me members; m matches; staff boolean;
+begin
+ select x.* into me from sessions s join members x on x.id = s.member_id
+  where s.token::text = p_token and x.approved and s.created_at > now() - interval '180 days';
+ if me.id is null then return jsonb_build_object('err','다시 로그인해 주세요','auth',true); end if;
+ staff := me.role in ('회장','부회장','총무','감독','코치') or coalesce(me.dev,false);
+ if p_action = 'start' then
+  return jsonb_build_object('app', exists(select 1 from sessions where member_id=me.id and kind='app' and created_at > now() - interval '180 days'),
+   'push', exists(select 1 from push_subs where member_id=me.id));
+ end if;
+ select * into m from matches where id = (p_d->>'id')::bigint;
+ if m.id is null then return jsonb_build_object('err','없는 경기입니다'); end if;
+ if p_action = 'list' then
+  return jsonb_build_object('list', coalesce((select jsonb_agg(jsonb_build_object('id',id,'name',name,'note',note,'at',created_at,
+     'contact', case when staff then contact end) order by id) from guest_regs where match_id=m.id),'[]'::jsonb),
+   'key', case when m.guest_key is not null then m.id||'-'||m.guest_key end);
+ end if;
+ if p_action = 'link' then
+  if me.role = '게스트' then return jsonb_build_object('err','게스트는 이용할 수 없습니다'); end if;
+  if m.guest_key is null then update matches set guest_key = encode(gen_random_bytes(9),'hex') where id=m.id returning * into m; end if;
+  return jsonb_build_object('key', m.id||'-'||m.guest_key);
+ end if;
+ if p_action = 'del' then
+  if not staff then return jsonb_build_object('err','운영진만 지울 수 있습니다'); end if;
+  delete from guest_regs where id=(p_d->>'gid')::bigint and match_id=m.id; return jsonb_build_object('ok',true);
+ end if;
+ return jsonb_build_object('err','알 수 없는 요청');
+end $$;
+grant execute on function guests(text,text,jsonb) to anon, authenticated;
+-- 연말 시상: 경기 MVP 투표(경기 시작 후 48시간, 참석자만, 본인 제외 1표) + 부문별 자동 집계 + 공로상(운영진 입력)
+-- 운영진 누구나 '회원에게 공개' 전까지 회원에게는 숨김
+create table if not exists mvp_votes(
+ match_id bigint references matches(id) on delete cascade, voter_id bigint references members(id) on delete cascade,
+ target_id bigint references members(id) on delete cascade, at timestamptz default now(), primary key(match_id, voter_id));
+alter table mvp_votes enable row level security;
+create table if not exists awards_cfg(year int primary key, opened boolean default false, opened_at timestamptz, opened_by text, manual jsonb default '[]');
+alter table awards_cfg enable row level security;
+
+create or replace function awards(p_token text, p_action text, p_d jsonb default '{}')
+returns jsonb language plpgsql security definer set search_path=public, extensions as $$
+declare me members; staff boolean; m matches; y int; c awards_cfg; att boolean; res jsonb; ys timestamptz; ye timestamptz;
+begin
+ select x.* into me from sessions s join members x on x.id = s.member_id
+  where s.token::text = p_token and x.approved and s.created_at > now() - interval '180 days';
+ if me.id is null then return jsonb_build_object('err','다시 로그인해 주세요','auth',true); end if;
+ staff := me.role in ('회장','부회장','총무','감독','코치') or coalesce(me.dev,false);
+
+ if p_action in ('mvpGet','mvpVote') then
+  select * into m from matches where id=(p_d->>'id')::bigint;
+  if m.id is null or coalesce(m.canceled,false) or now() < m.starts_at then return jsonb_build_object('none',true); end if;
+  att := exists(select 1 from attends where match_id=m.id and member_id=me.id and status='참석');
+  if p_action = 'mvpVote' then
+   if now() > m.starts_at + interval '48 hours' then return _err('투표가 마감되었습니다'); end if;
+   if not att then return _err('이 경기 참석자만 투표할 수 있습니다'); end if;
+   if (p_d->>'target')::bigint = me.id then return _err('본인에게는 투표할 수 없습니다'); end if;
+   if not exists(select 1 from attends where match_id=m.id and member_id=(p_d->>'target')::bigint and status='참석') then return _err('참석자 중에서 골라 주세요'); end if;
+   insert into mvp_votes(match_id,voter_id,target_id) values(m.id, me.id, (p_d->>'target')::bigint)
+    on conflict(match_id,voter_id) do update set target_id=excluded.target_id, at=now();
+  end if;
+  return jsonb_build_object('closes', m.starts_at + interval '48 hours', 'closed', now() > m.starts_at + interval '48 hours', 'can', att,
+   'mine', (select target_id from mvp_votes where match_id=m.id and voter_id=me.id),
+   'n', (select count(*) from mvp_votes where match_id=m.id),
+   'cands', coalesce((select jsonb_agg(jsonb_build_object('id',a.member_id,'name',x.name) order by x.name) from attends a join members x on x.id=a.member_id
+     where a.match_id=m.id and a.status='참석' and a.member_id <> me.id),'[]'::jsonb),
+   'result', case when now() > m.starts_at + interval '48 hours' then coalesce((select jsonb_agg(jsonb_build_object('name',x.name,'v',t.v) order by t.v desc, x.name)
+     from (select target_id, count(*) v from mvp_votes where match_id=m.id group by 1 order by 2 desc limit 3) t join members x on x.id=t.target_id),'[]'::jsonb) end);
+ end if;
+
+ y := coalesce(nullif(p_d->>'year','')::int, extract(year from now() at time zone 'Asia/Shanghai')::int);
+ select * into c from awards_cfg where year=y;
+
+ if p_action = 'state' then  -- 홈 배너용: 공개된 올해/작년 시상
+  return jsonb_build_object('open', (select max(year) from awards_cfg where opened and opened_at > now() - interval '60 days'),
+   'years', coalesce((select jsonb_agg(year) from awards_cfg where opened),'[]'::jsonb));
+ end if;
+ if p_action in ('open','close') then
+  if not staff then return _err('운영진만 할 수 있습니다'); end if;
+  insert into awards_cfg(year) values(y) on conflict do nothing;
+  update awards_cfg set opened = (p_action='open'), opened_at = case when p_action='open' then now() end, opened_by = me.name where year=y;
+  if p_action = 'open' then perform _notify(_ids(null), '🏆 '||y||' W.K.S.C 연말 시상 발표', '올해의 MVP·출석왕·카풀왕 등 수상자를 확인해 보세요', '#/awards/'||y); end if;
+  return jsonb_build_object('ok',true);
+ end if;
+ if p_action = 'manual' then
+  if not staff then return _err('운영진만 할 수 있습니다'); end if;
+  if jsonb_typeof(p_d->'list') <> 'array' or jsonb_array_length(p_d->'list') > 6 then return _err('잘못된 입력'); end if;
+  insert into awards_cfg(year, manual) values(y, p_d->'list') on conflict(year) do update set manual = excluded.manual;
+  return jsonb_build_object('ok',true);
+ end if;
+ if p_action <> 'get' then return _err('알 수 없는 요청'); end if;
+ if not coalesce(c.opened,false) and not staff then return jsonb_build_object('hidden',true); end if;
+
+ ys := make_timestamptz(y,1,1,0,0,0,'Asia/Shanghai'); ye := make_timestamptz(y+1,1,1,0,0,0,'Asia/Shanghai');
+ with mm as (select id, starts_at from matches where starts_at >= ys and starts_at < ye and starts_at < now() and not coalesce(canceled,false)),
+ mem as (select id, name, joined_on from members where approved and left_at is null and not coalesce(dev,false)),
+ st0 as (select x.id, x.name, x.joined_on,
+   (select count(*) from mm where x.joined_on is null or mm.starts_at >= x.joined_on) total0,
+   (select count(*) from attends a join mm on mm.id=a.match_id where a.member_id=x.id and a.status='참석') yes,
+   (select coalesce(sum(jsonb_array_length(coalesce(a.guests,'[]'))),0) from attends a join mm on mm.id=a.match_id where a.member_id=x.id and a.status='참석') gst,
+   (select count(*) from rides r join mm on mm.id=r.match_id where r.driver_id=x.id) drv,
+   (select count(*) from ride_pax p join rides r on r.id=p.ride_id join mm on mm.id=r.match_id where r.driver_id=x.id) pax
+  from mem x),
+ st as (select st0.*, greatest(total0, yes) total from st0),
+ win as (select v.target_id id, count(*) wins from (select match_id, target_id, count(*) n, rank() over (partition by match_id order by count(*) desc) rk
+   from mvp_votes v join mm on mm.id=v.match_id where mm.starts_at < now() - interval '48 hours' group by 1,2) v where rk=1 group by 1)
+ select jsonb_build_object(
+  'mvp', coalesce((select jsonb_agg(jsonb_build_object('name',st.name,'v',w.wins,'s','경기 MVP '||w.wins||'회') order by w.wins desc, st.yes desc) from (select * from win order by wins desc limit 3) w join st on st.id=w.id),'[]'),
+  'attend', coalesce((select jsonb_agg(jsonb_build_object('name',name,'v',yes,'s',yes||'경기 · 출석률 '||round(yes*100.0/greatest(total,1))||'%') order by yes desc, yes*1.0/greatest(total,1) desc)
+    from (select * from st where yes > 0 order by yes desc, yes*1.0/greatest(total,1) desc limit 3) t),'[]'),
+  'carpool', coalesce((select jsonb_agg(jsonb_build_object('name',name,'v',drv,'s','운행 '||drv||'회 · '||pax||'명 태움') order by drv desc, pax desc)
+    from (select * from st where drv > 0 order by drv desc, pax desc limit 3) t),'[]'),
+  'rookie', coalesce((select jsonb_agg(jsonb_build_object('name',name,'v',yes,'s',to_char(joined_on,'FMMM')||'월 가입 · '||yes||'경기 출석') order by yes desc)
+    from (select * from st where joined_on >= make_date(y,1,1) and joined_on < make_date(y+1,1,1) and yes > 0 order by yes desc limit 3) t),'[]'),
+  'guest', coalesce((select jsonb_agg(jsonb_build_object('name',name,'v',gst,'s','게스트 '||gst||'명') order by gst desc)
+    from (select * from st where gst > 0 order by gst desc limit 3) t),'[]'),
+  'perfect', coalesce((select jsonb_agg(name order by name) from st where total >= 3 and yes >= total),'[]'),
+  'matches', (select count(*) from mm)) into res;
+ return res || jsonb_build_object('year', y, 'opened', coalesce(c.opened,false), 'opened_at', c.opened_at, 'opened_by', c.opened_by,
+   'manual', coalesce(c.manual,'[]'::jsonb), 'staff', staff);
+end $$;
+grant execute on function awards(text,text,jsonb) to anon, authenticated;
+-- 신입 추천인: 가입 신청 때 추천인(회원 실명) 입력 → 승인되면 추천인·총무에게 알림 → 총무 업무 화면에서 추천 보상 지급 체크
+alter table members add column if not exists referrer_id bigint references members(id) on delete set null;
+alter table members add column if not exists ref_paid_at timestamptz;
+drop function if exists register(text,text,text,text,text,text,text);
+create or replace function register(p_name text, p_pw text, p_photo text default null, p_birth text default null,
+ p_back text default null, p_size text default null, p_size_bot text default null, p_ref text default null) returns jsonb
+language plpgsql security definer set search_path=public, extensions as $$
+declare n int; m members; b date; rid bigint;
+begin
+ p_name := trim(coalesce(p_name,''));
+ if nullif(p_birth,'') is not null then
+  if p_birth !~ '^\d{4}-\d{2}-\d{2}$' then return _err('생년월일을 다시 확인하세요'); end if;
+  b := p_birth::date;
+  if b < date '1930-01-01' or b > current_date then return _err('생년월일을 다시 확인하세요'); end if;
+ end if;
+ if not _photo_ok(nullif(p_photo,'')) then p_photo := null; end if;
+ if p_name = '' or length(coalesce(p_pw,'')) < 4 then return _err('이름과 비밀번호(4자 이상)를 입력하세요'); end if;
+ if exists(select 1 from members where name = p_name) then return _err('이미 등록된 이름입니다'); end if;
+ select count(*) into n from members;
+ if nullif(p_back,'') is not null and p_back !~ '^\d{1,3}$' then return _err('등번호는 숫자 3자리까지'); end if;
+ if nullif(p_size,'') is not null and not _size_ok(p_size) or nullif(p_size_bot,'') is not null and not _size_ok(p_size_bot) then return _err('사이즈를 다시 고르세요'); end if;
+ if nullif(trim(p_ref),'') is not null then
+  select id into rid from members where name = trim(p_ref) and approved and left_at is null and not coalesce(dev,false) and role <> '게스트';
+  if rid is null then return _err('추천인 이름을 확인하세요 (회원 실명 그대로)'); end if;
+ end if;
+ insert into members(name,pw,role,approved,photo,birth,back_no,size,size_bot,referrer_id)
+ values(p_name, crypt(p_pw, gen_salt('bf')), case when n=0 then '회장' else '회원' end, n=0, nullif(p_photo,''), b,
+ nullif(p_back,''), nullif(p_size,''), coalesce(nullif(p_size_bot,''), nullif(p_size,'')), rid) returning * into m;
+ if n > 0 then perform _notify(_ids(array['회장']), '가입 신청', m.name||'님이 가입을 신청했습니다'||coalesce(' (추천: '||(select name from members where id=rid)||')',''), '#/me/members'); end if;
+ return jsonb_build_object('ok',true,'approved',m.approved);
+end $$;
+grant execute on function register(text,text,text,text,text,text,text,text) to anon, authenticated;
+
+create or replace function _ref_notify() returns trigger
+language plpgsql security definer set search_path=public, extensions as $$
+declare r members; to_ids bigint[];
+begin
+ if new.approved and new.referrer_id is not null and (tg_op = 'INSERT' or not coalesce(old.approved,false)) then
+  select * into r from members where id = new.referrer_id;
+  if r.id is null then return new; end if;
+  perform _notify(array[r.id], '🎉 추천한 신입이 가입했어요', new.name||'님이 가입 승인되었어요. 추천해 주셔서 고마워요!', '#/');
+  to_ids := array(select id from members where approved and left_at is null and role = '총무' and id <> new.id);
+  if cardinality(to_ids) = 0 then to_ids := array(select id from members where approved and left_at is null and role = '회장' and id <> new.id); end if;
+  perform _notify(to_ids, '추천 보상 확인', r.name||'님 추천으로 '||new.name||'님 가입 · 보상 지급 후 [보상 완료]를 눌러 주세요', '#/ops');
+ end if;
+ return new;
+end $$;
+drop trigger if exists ref_notify on members;
+create trigger ref_notify after insert or update of approved on members for each row execute function _ref_notify();
+
+create or replace function refs(p_token text, p_action text, p_d jsonb default '{}')
+returns jsonb language plpgsql security definer set search_path=public, extensions as $$
+declare me members;
+begin
+ select x.* into me from sessions s join members x on x.id = s.member_id
+  where s.token::text = p_token and x.approved and s.created_at > now() - interval '180 days';
+ if me.id is null then return jsonb_build_object('err','다시 로그인해 주세요','auth',true); end if;
+ if not (me.role in ('회장','부회장','총무','감독','코치') or coalesce(me.dev,false)) then return jsonb_build_object('list','[]'::jsonb); end if;
+ if p_action = 'paid' then
+  if not (me.role in ('회장','총무') or coalesce(me.dev,false)) then return _err('회장·총무만 체크할 수 있습니다'); end if;
+  update members set ref_paid_at = case when coalesce((p_d->>'on')::boolean,true) then now() end where id=(p_d->>'id')::bigint and referrer_id is not null;
+  return jsonb_build_object('ok',true);
+ end if;
+ return jsonb_build_object('list', coalesce((select jsonb_agg(jsonb_build_object('id',m.id,'name',m.name,'ref',r.name,'approved',m.approved,
+   'joined', coalesce(m.joined_on, (m.created_at at time zone 'Asia/Shanghai')::date),'paid',m.ref_paid_at,'left',m.left_at is not null) order by m.id desc)
+  from members m join members r on r.id=m.referrer_id),'[]'::jsonb), 'can', me.role in ('회장','총무') or coalesce(me.dev,false));
+end $$;
+grant execute on function refs(text,text,jsonb) to anon, authenticated;
+-- 抖音 쇼츠 링크 모음: 영상 관리 권한자·운영진이 抖音 공유 링크를 붙여 넣으면 목록에 쌓이고 전체 알림 (누르면 抖音으로 열림)
+create table if not exists shorts(
+ id bigint generated always as identity primary key, url text not null, title text, match_id bigint references matches(id) on delete set null,
+ by_name text, created_at timestamptz default now());
+alter table shorts enable row level security;
+
+create or replace function shorts(p_token text, p_action text, p_d jsonb default '{}')
+returns jsonb language plpgsql security definer set search_path=public, extensions as $$
+declare me members; can boolean; u text; t text; s shorts;
+begin
+ select x.* into me from sessions ss join members x on x.id = ss.member_id
+  where ss.token::text = p_token and x.approved and ss.created_at > now() - interval '180 days';
+ if me.id is null then return jsonb_build_object('err','다시 로그인해 주세요','auth',true); end if;
+ can := me.role in ('회장','부회장','총무','감독','코치') or coalesce(me.dev,false) or coalesce(me.video_admin,false);
+ if p_action = 'list' then
+  return jsonb_build_object('can', can, 'list', coalesce((select jsonb_agg(x) from (select sh.id, sh.url, sh.title, sh.match_id, sh.by_name, sh.created_at,
+    m.title match_title, m.opponent, m.starts_at from shorts sh left join matches m on m.id=sh.match_id
+    where nullif(p_d->>'match','') is null or sh.match_id=(p_d->>'match')::bigint
+    order by sh.created_at desc limit least(coalesce(nullif(p_d->>'limit','')::int,20),50)) x),'[]'::jsonb),
+   'matches', case when can then coalesce((select jsonb_agg(jsonb_build_object('id',id,'title',title,'starts_at',starts_at,'opponent',opponent) order by starts_at desc)
+     from (select * from matches where starts_at < now() + interval '1 day' and starts_at > now() - interval '60 days' and not coalesce(canceled,false) order by starts_at desc limit 12) mm),'[]'::jsonb) end);
+ end if;
+ if not can then return _err('운영진·영상 관리 권한자만 할 수 있습니다'); end if;
+ if p_action = 'add' then
+  u := substring(coalesce(p_d->>'url','') from 'https?://(?:v\.douyin\.com|(?:www\.)?douyin\.com|www\.iesdouyin\.com)/[A-Za-z0-9_\-/?=&.%]+');
+  if u is null then return _err('抖音 공유 링크를 찾지 못했어요 (分享 → 复制链接 으로 복사해 주세요)'); end if;
+  t := left(nullif(trim(coalesce(p_d->>'title','')),''),60);
+  insert into shorts(url,title,match_id,by_name) values(u, t, nullif(p_d->>'match','')::bigint, me.name) returning * into s;
+  perform _notify(_ids(null), '🎬 새 쇼츠가 올라왔어요', coalesce(t, '경기 하이라이트')||coalesce(' · '||(select title from matches where id=s.match_id),''), '#/videos');
+  return jsonb_build_object('ok',true);
+ end if;
+ if p_action = 'del' then delete from shorts where id=(p_d->>'id')::bigint; return jsonb_build_object('ok',true); end if;
+ return _err('알 수 없는 요청');
+end $$;
+grant execute on function shorts(text,text,jsonb) to anon, authenticated;
+select '3/3 설치 완료' as result;

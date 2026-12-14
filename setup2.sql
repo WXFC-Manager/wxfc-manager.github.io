@@ -984,7 +984,7 @@ end $$;
 
 -- 권한: 앱이 부를 수 있는 함수는 4개뿐
 revoke execute on all functions in schema public from public, anon, authenticated;
-grant execute on function ping(), register(text,text,text,text,text,text,text), login(text,text,text), api(text,text,jsonb), video_sync(text,jsonb,jsonb) to anon, authenticated;
+grant execute on function ping(), login(text,text,text), api(text,text,jsonb), video_sync(text,jsonb,jsonb) to anon, authenticated;
 
 -- 파일 저장소 (사진·회의자료·회칙, 파일당 20MB)
 insert into storage.buckets(id,name,public,file_size_limit)
@@ -1000,4 +1000,4 @@ update storage.buckets set file_size_limit = 20971520, allowed_mime_types = arra
  'application/haansofthwp','application/x-hwp','application/octet-stream'] where id = 'files';
 
 select _vlink();  -- 이미 있는 영상도 새 기준으로 연결
-select '설치 완료' as result;
+select '2/3 설치 완료 — 이어서 setup3.sql 실행' as result;

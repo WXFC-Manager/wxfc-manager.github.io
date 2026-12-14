@@ -915,4 +915,87 @@ begin
  return jsonb_build_object('ok',true);
 end $$;
 grant execute on function settle(text,text,jsonb) to anon, authenticated;
+-- 게스트 신청 링크: 회원 누구나 경기 링크를 공유 → 게스트가 로그인 없이 이름·연락처로 신청(바로 확정) → 운영진 알림
+alter table matches add column if not exists guest_key text;
+create table if not exists guest_regs(
+ id bigint generated always as identity primary key,
+ match_id bigint references matches(id) on delete cascade, name text not null, contact text, note text,
+ cancel_key uuid default gen_random_uuid(), created_at timestamptz default now());
+alter table guest_regs enable row level security;
+create index if not exists guest_regs_match on guest_regs(match_id);
+
+-- 공개용(로그인 없음): 링크 키로만 접근
+create or replace function guest_pub(p_action text, p_d jsonb default '{}')
+returns jsonb language plpgsql security definer set search_path=public, extensions as $$
+declare m matches; g guest_regs; k text := coalesce(p_d->>'key',''); mid bigint; nm text; ct text; nt text;
+begin
+ if k !~ '^\d{1,12}-[a-z0-9]{10,40}$' then return jsonb_build_object('err','잘못된 링크입니다'); end if;
+ mid := split_part(k,'-',1)::bigint;
+ select * into m from matches where id = mid and guest_key = split_part(k,'-',2);
+ if m.id is null then return jsonb_build_object('err','없거나 닫힌 링크입니다'); end if;
+ if p_action = 'get' then
+  return jsonb_build_object('m', jsonb_build_object('title',m.title,'opponent',m.opponent,'starts_at',m.starts_at,'venue',m.venue,'address',m.address,
+    'format',m.format,'canceled',coalesce(m.canceled,false),'deadline',coalesce(m.deadline,m.starts_at),'open', now() < coalesce(m.deadline,m.starts_at) and not coalesce(m.canceled,false)),
+   'yes', (select count(*) from attends where match_id=m.id and status='참석'),
+   'guests', (select coalesce(sum(jsonb_array_length(coalesce(guests,'[]'))),0) from attends where match_id=m.id and status='참석') + (select count(*) from guest_regs where match_id=m.id),
+   'mine', coalesce((select jsonb_agg(jsonb_build_object('name',name,'ck',cancel_key)) from guest_regs where match_id=m.id
+     and cancel_key::text in (select jsonb_array_elements_text(case when jsonb_typeof(p_d->'cks')='array' then p_d->'cks' else '[]' end))),'[]'::jsonb));
+ end if;
+ if p_action = 'join' then
+  if coalesce(m.canceled,false) then return jsonb_build_object('err','취소된 경기입니다'); end if;
+  if now() >= coalesce(m.deadline,m.starts_at) then return jsonb_build_object('err','신청이 마감되었습니다'); end if;
+  nm := trim(coalesce(p_d->>'name','')); ct := trim(coalesce(p_d->>'contact','')); nt := left(trim(coalesce(p_d->>'note','')),40);
+  if length(nm) not between 1 and 20 then return jsonb_build_object('err','이름을 1~20자로 적어 주세요'); end if;
+  if length(ct) not between 2 and 40 then return jsonb_build_object('err','위챗 ID나 전화번호를 적어 주세요'); end if;
+  if (select count(*) from guest_regs where match_id=m.id) >= 30 then return jsonb_build_object('err','신청 인원이 가득 찼습니다'); end if;
+  select * into g from guest_regs where match_id=m.id and lower(contact)=lower(ct);
+  if g.id is not null then update guest_regs set name=nm, note=nt where id=g.id returning * into g;
+  else insert into guest_regs(match_id,name,contact,note) values(m.id,nm,ct,nt) returning * into g;
+   perform _notify(_ids(array['회장','부회장','총무','감독','코치']), '🙋 게스트 신청: '||nm,
+    to_char(m.starts_at at time zone 'Asia/Shanghai','MM/DD HH24:MI')||' '||coalesce(m.title,'')||case when nt<>'' then ' · '||nt else '' end, '#/match/'||m.id);
+  end if;
+  return jsonb_build_object('ok',true,'ck',g.cancel_key,'name',g.name);
+ end if;
+ if p_action = 'cancel' then
+  delete from guest_regs where match_id=m.id and cancel_key::text = p_d->>'ck' returning * into g;
+  if g.id is null then return jsonb_build_object('err','이미 취소되었습니다'); end if;
+  perform _notify(_ids(array['회장','부회장','총무','감독','코치']), '게스트 신청 취소: '||g.name, to_char(m.starts_at at time zone 'Asia/Shanghai','MM/DD HH24:MI')||' '||coalesce(m.title,''), '#/match/'||m.id);
+  return jsonb_build_object('ok',true);
+ end if;
+ return jsonb_build_object('err','알 수 없는 요청');
+end $$;
+grant execute on function guest_pub(text,jsonb) to anon, authenticated;
+
+-- 회원용: 링크 만들기·명단(연락처는 운영진만)·삭제(운영진) + 시작하기 체크리스트 상태
+create or replace function guests(p_token text, p_action text, p_d jsonb default '{}')
+returns jsonb language plpgsql security definer set search_path=public, extensions as $$
+declare me members; m matches; staff boolean;
+begin
+ select x.* into me from sessions s join members x on x.id = s.member_id
+  where s.token::text = p_token and x.approved and s.created_at > now() - interval '180 days';
+ if me.id is null then return jsonb_build_object('err','다시 로그인해 주세요','auth',true); end if;
+ staff := me.role in ('회장','부회장','총무','감독','코치') or coalesce(me.dev,false);
+ if p_action = 'start' then
+  return jsonb_build_object('app', exists(select 1 from sessions where member_id=me.id and kind='app' and created_at > now() - interval '180 days'),
+   'push', exists(select 1 from push_subs where member_id=me.id));
+ end if;
+ select * into m from matches where id = (p_d->>'id')::bigint;
+ if m.id is null then return jsonb_build_object('err','없는 경기입니다'); end if;
+ if p_action = 'list' then
+  return jsonb_build_object('list', coalesce((select jsonb_agg(jsonb_build_object('id',id,'name',name,'note',note,'at',created_at,
+     'contact', case when staff then contact end) order by id) from guest_regs where match_id=m.id),'[]'::jsonb),
+   'key', case when m.guest_key is not null then m.id||'-'||m.guest_key end);
+ end if;
+ if p_action = 'link' then
+  if me.role = '게스트' then return jsonb_build_object('err','게스트는 이용할 수 없습니다'); end if;
+  if m.guest_key is null then update matches set guest_key = encode(gen_random_bytes(9),'hex') where id=m.id returning * into m; end if;
+  return jsonb_build_object('key', m.id||'-'||m.guest_key);
+ end if;
+ if p_action = 'del' then
+  if not staff then return jsonb_build_object('err','운영진만 지울 수 있습니다'); end if;
+  delete from guest_regs where id=(p_d->>'gid')::bigint and match_id=m.id; return jsonb_build_object('ok',true);
+ end if;
+ return jsonb_build_object('err','알 수 없는 요청');
+end $$;
+grant execute on function guests(text,text,jsonb) to anon, authenticated;
 select '1/2 설치 완료 — 이어서 setup2.sql 실행' as result;

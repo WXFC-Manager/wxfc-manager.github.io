@@ -56,7 +56,7 @@
   function sheetXml(sh){
     const rows = sh.rows.map((r, ri) => r ? `<row r="${ri + 1}">${r.map((c, ci) => {
       if(c == null || c === '') return ''; const o = typeof c == 'object' ? c : { v: c }, s = o.s != null ? ` s="${o.s}"` : '', ref = col(ci) + (ri + 1);
-      if(o.f) return `<c r="${ref}"${s}><f>${esc(o.f)}</f></c>`;
+      if(o.f) return `<c r="${ref}"${s}><f>${esc(o.f)}</f>${typeof o.v == 'number' ? `<v>${o.v}</v>` : ''}</c>`;
       if(o.v == null || o.v === '') return s ? `<c r="${ref}"${s}/>` : '';
       return typeof o.v == 'number' ? `<c r="${ref}"${s}><v>${o.v}</v></c>` : `<c r="${ref}"${s} t="inlineStr"><is><t xml:space="preserve">${esc(o.v)}</t></is></c>`;
     }).join('')}</row>` : '').join('');
@@ -122,39 +122,55 @@
       merges: [`B${last + 1}:H${last + 1}`, `B${last + 2}:T${last + 2}`] };
   }
 
+  // 월별 지출입: 보내 준 '지출입내역서'와 같은 칸 배치 (회비 8~19행 · 구장 22~31행 · 상세 34~43행 · 46행 결산 수식)
+  // 칸이 모자라면 그 구역만 늘어나고 아래 위치·수식이 함께 밀림
   function monthSheets(L){
     const yy = String(L.year).slice(2); let bal = +L.carry || 0; const out = [];
+    const B = { s: S.b }, blank = n => Array.from({ length: n }, () => ({ v: '', s: S.b }));
     for(let m = 1; m <= 12; m++){
       const P = L.pays.filter(p => +p.t.slice(5, 7) == m);
-      const dues = P.filter(p => p.type == '수입' && p.category == '회비');
+      const duesP = P.filter(p => p.type == '수입' && p.category == '회비');
       const field = P.filter(p => p.type == '지출' && (p.category == '구장' || p.category == '음료'));
-      const det = P.filter(p => !dues.includes(p) && !field.includes(p));
+      const det = P.filter(p => !duesP.includes(p) && !field.includes(p));
+      // 같은 날·같은 달분 회비는 엑셀처럼 한 줄로 묶기 (예: 김재원,이상민,김군 600)
+      const G = [], gk = {};
+      duesP.forEach(p => { const mm = (p.title.match(/\(([\d~\-,]+)월분\)/) || p.title.match(/(\d{1,2})월 회비/) || [])[1] || (/연회비|연납/.test(p.title) ? '1~12' : '');
+        const note = memo(p.reason), k = p.t.slice(0, 10) + '|' + mm + '|' + note.replace(/\d+명 함께 [\d.,]+원/, '');
+        if(!gk[k]){ gk[k] = { names: [], amt: 0, mm, t: p.t, note: note.replace(/\s*·?\s*\d+명 함께 [\d.,]+원/, '') }; G.push(gk[k]) }
+        gk[k].names.push(p.who || p.title.replace(/^.*· /, '').replace(/ \(.*$/, '')); gk[k].amt += +p.amount });
       const inc = round(P.filter(p => p.type == '수입').reduce((a, p) => a + +p.amount, 0)), sp = round(P.filter(p => p.type == '지출').reduce((a, p) => a + +p.amount, 0));
       const carry = round(bal); bal = round(bal + inc - sp);
-      const rows = [null, [null, { v: `${L.year}년 ${String(m).padStart(2, '0')}월 지출입 내역`, s: S.title }, null, null, null, null, { v: '총무', s: S.h }, { v: '운영진', s: S.h }, { v: '감사', s: S.h }],
-        [null, null, null, null, null, null, { v: '', s: S.b }, { v: '확인', s: S.c }, { v: '확인', s: S.c }], null,
-        [null, null, { v: '전월 이관', s: S.bb }, { v: carry, s: S.numB }, { v: '잔액', s: S.bb }, { v: bal, s: S.numB }]];
-      const merges = ['B2:F4'];
-      const sec = (title, head, list, line) => {
-        rows.push([null, { v: title, s: S.sec }]); merges.push(`B${rows.length}:I${rows.length}`);
-        rows.push([null, ...head.map(v => ({ v, s: S.h }))]); const lastHead = head.length;
-        const n = Math.max(list.length, 5);
-        for(let i = 0; i < n; i++){ const x = list[i]; rows.push([null, { v: i + 1, s: S.c }, ...(x ? line(x) : Array(lastHead - 1).fill(null).map(() => ({ v: '', s: S.b })))]);
-          merges.push(`${col(lastHead)}${rows.length}:I${rows.length}`) }
-        rows.push(null);
-      };
-      sec('회비', ['No','회원 명','수입','월','납입 날짜','비고'], dues, p => {
-        const mm = (p.title.match(/\(([\d~\-,]+)월분\)/) || p.title.match(/(\d{1,2})월 회비/) || [])[1] || (/연회비/.test(p.title) ? '1~12' : '');
-        return [{ v: p.who || p.title.replace(/^회비 · /, '').replace(/ \(.*$/, ''), s: S.b }, { v: +p.amount, s: S.num }, { v: mm, s: S.c }, { v: md(p.t), s: S.c }, { v: memo(p.reason) || p.title, s: S.txtL }] });
-      sec('구장 및 물', ['No','구장 명','지출','날짜','비고'], field, p => [{ v: p.title, s: S.b }, { v: +p.amount, s: S.num }, { v: md(p.t), s: S.c }, { v: memo(p.reason), s: S.txtL }]);
-      sec('상세내역', ['No','상세내역','수입','지출','날짜','비고'], det, p => [{ v: p.title + (p.who && !p.title.includes(p.who) ? ` (${p.who})` : ''), s: S.b },
-        { v: p.type == '수입' ? +p.amount : '', s: S.num }, { v: p.type == '지출' ? +p.amount : '', s: S.num }, { v: md(p.t), s: S.c }, { v: memo(p.reason), s: S.txtL }]);
-      rows.push([null, { v: '당월 총계', s: S.sec }]); merges.push(`B${rows.length}:I${rows.length}`);
-      rows.push([null, { v: '결산', s: S.h }, { v: '', s: S.h }, { v: '당월 수입', s: S.h }, { v: '당월 지출', s: S.h }, { v: '총계', s: S.h }, { v: '비고', s: S.h }, { v: '', s: S.h }, { v: '', s: S.h }]);
-      merges.push(`B${rows.length}:C${rows.length + 1}`, `G${rows.length}:I${rows.length}`);
-      rows.push([null, { v: '', s: S.h }, { v: '', s: S.h }, { v: inc, s: S.tot }, { v: sp, s: S.tot }, { v: round(inc - sp), s: S.tot }, { v: '', s: S.b }, { v: '', s: S.b }, { v: '', s: S.b }]);
-      merges.push(`G${rows.length}:I${rows.length}`);
-      out.push({ name: `${yy}년${String(m).padStart(2, '0')}월_지출입`, cols: [2, 5, 30, 11, 11, 12, 11, 9, 9], rows, merges });
+      const n1 = Math.max(12, G.length), n2 = Math.max(10, field.length), n3 = Math.max(10, det.length);
+      const r1 = 8, r2 = r1 + n1 + 2, r3 = r2 + n2 + 2, rT = r3 + n3, rS = rT + 2;   // 첫 데이터 행 · 총계 행
+      const rows = [], merges = ['B2:F4', 'G3:G5', 'H3:H5', 'I3:I5'], set = (r, arr) => { rows[r - 1] = arr };
+      set(2, [null, { v: `${L.year}년 ${String(m).padStart(2, '0')}월 지출입 내역`, s: S.title }, null, null, null, null, { v: '총무', s: S.h }, { v: '운영진', s: S.h }, { v: '감사', s: S.h }]);
+      set(3, [null, null, null, null, null, null, { v: '', s: S.c }, { v: '확인', s: S.c }, { v: '확인', s: S.c }]);
+      set(4, [null, null, null, null, null, null, { v: '', s: S.c }, { v: '', s: S.c }, { v: '', s: S.c }]);
+      set(5, [null, null, { v: '전월 이관', s: S.bb }, { v: carry, s: S.numB }, { v: '잔액', s: S.bb }, { f: `D5+F${rS}`, v: bal, s: S.numB }, { v: '', s: S.c }, { v: '', s: S.c }, { v: '', s: S.c }]);
+      // 회비
+      set(r1 - 2, [null, { v: '회비', s: S.sec }, ...blank(7)]); merges.push(`B${r1 - 2}:I${r1 - 2}`);
+      set(r1 - 1, [null, ...['No','회원 명','수입','월','납입 날짜','비고','',''].map(v => ({ v, s: S.h }))]); merges.push(`G${r1 - 1}:I${r1 - 1}`);
+      for(let i = 0; i < n1; i++){ const g = G[i], r = r1 + i;
+        set(r, [null, { v: i + 1, s: S.c }, { v: g ? g.names.join(',') : '', s: S.b }, { v: g ? round(g.amt) : '', s: S.num }, { v: g ? (/^\d+$/.test(g.mm) ? +g.mm : g.mm) : '', s: S.c },
+          { v: g ? md(g.t) : '', s: S.c }, { v: g ? g.note : '', s: S.txtL }, { v: '', s: S.b }, { v: '', s: S.b }]); merges.push(`G${r}:I${r}`) }
+      // 구장 및 물
+      set(r2 - 2, [null, { v: '구장 및 물', s: S.sec }, ...blank(7)]); merges.push(`B${r2 - 2}:I${r2 - 2}`);
+      set(r2 - 1, [null, ...['No','구장 명','지출','날짜','비고','','',''].map(v => ({ v, s: S.h }))]); merges.push(`F${r2 - 1}:I${r2 - 1}`);
+      for(let i = 0; i < n2; i++){ const p = field[i], r = r2 + i;
+        set(r, [null, { v: i + 1, s: S.c }, { v: p ? p.title : '', s: S.b }, { v: p ? +p.amount : '', s: S.num }, { v: p ? md(p.t) : '', s: S.c }, { v: p ? memo(p.reason) : '', s: S.txtL }, { v: '', s: S.b }, { v: '', s: S.b }, { v: '', s: S.b }]); merges.push(`F${r}:I${r}`) }
+      // 상세내역
+      set(r3 - 2, [null, { v: '', s: S.sec }, ...blank(7)]); merges.push(`B${r3 - 2}:I${r3 - 2}`);
+      set(r3 - 1, [null, ...['No','상세내역','수입','지출','날짜','비고','',''].map(v => ({ v, s: S.h }))]); merges.push(`G${r3 - 1}:I${r3 - 1}`);
+      for(let i = 0; i < n3; i++){ const p = det[i], r = r3 + i;
+        set(r, [null, { v: i + 1, s: S.c }, { v: p ? p.title + (p.who && !p.title.includes(p.who) ? ` (${p.who})` : '') : '', s: S.b }, { v: p && p.type == '수입' ? +p.amount : '', s: S.num },
+          { v: p && p.type == '지출' ? +p.amount : '', s: S.num }, { v: p ? md(p.t) : '', s: S.c }, { v: p ? memo(p.reason) : '', s: S.txtL }, { v: '', s: S.b }, { v: '', s: S.b }]); merges.push(`G${r}:I${r}`) }
+      // 당월 총계 · 결산 (수식은 엑셀처럼, 값도 함께 넣어 바로 보이게)
+      set(rT, [null, { v: '당월 총계', s: S.sec }, ...blank(7)]); merges.push(`B${rT}:I${rT}`);
+      set(rT + 1, [null, { v: '결산', s: S.h }, { v: '', s: S.h }, { v: '당월 수입', s: S.h }, { v: '당월 지출', s: S.h }, { v: '총계', s: S.h }, { v: '구장 사용카드 잔여 횟수 현황', s: S.h }, { v: '', s: S.h }, { v: '', s: S.h }]);
+      set(rS, [null, { v: '', s: S.h }, { v: '', s: S.h }, { f: `SUM(D${r1}:D${r1 + n1 - 1})+SUM(D${r3}:D${r3 + n3 - 1})`, v: inc, s: S.tot }, { f: `SUM(D${r2}:D${r2 + n2 - 1},E${r3}:E${r3 + n3 - 1})`, v: sp, s: S.tot },
+        { f: `D${rS}-E${rS}`, v: round(inc - sp), s: S.tot }, { v: '', s: S.txtL }, { v: '', s: S.b }, { v: '', s: S.b }]);
+      merges.push(`B${rT + 1}:C${rS}`, `G${rT + 1}:I${rT + 1}`, `G${rS}:I${rS}`);
+      out.push({ name: `${yy}년${String(m).padStart(2, '0')}월_지출입`, cols: [2.3, 4.9, 29.2, 9.7, 10.7, 12.4, 10.4, 9, 9], rows: Array.from(rows, x => x || null), merges });
     }
     return out;
   }
@@ -186,6 +202,9 @@
     return { name: '연간결산', cols: [2, 16, 14, 45, 12], rows };
   }
 
-  window.ledgerXlsx = (L, R) => book([summarySheet(L, R), duesSheet(L, R), ...monthSheets(L)]);
+  window.ledgerXlsx = (L, R) => {
+    const M = monthSheets(L), now = new Date(Date.now() + 8 * 3600e3), last = L.year < now.getUTCFullYear() ? 12 : now.getUTCMonth() + 1;
+    const order = [M[last - 1], duesSheet(L, R), ...M.slice(0, last - 1).reverse()];   // 엑셀처럼: 이번 달 → 회비 → 지난달들
+    return book([...order, summarySheet(L, R)]) };
   window.ledgerMonthXlsx = (L, m) => book([monthSheets(L)[m - 1]]);
 })();

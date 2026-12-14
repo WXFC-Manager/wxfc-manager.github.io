@@ -121,6 +121,7 @@ nav a.on{color:var(--ink);font-weight:700}
 /* 새 디자인 공통 */
 .top{display:flex;align-items:center;gap:10px;padding:4px 4px 14px}
 .top img{width:34px;height:34px;border-radius:10px}
+.top .avi{border-radius:50%;object-fit:cover}
 .top b{font-size:17px;font-weight:800}
 .top .bell{margin-left:auto;position:relative;color:var(--ink2);padding:4px;display:flex}
 .top .bell i{position:absolute;top:-2px;right:-4px;min-width:18px;height:18px;line-height:18px;padding:0 5px;border-radius:9px;background:var(--red);color:#fff;font-size:11px;font-style:normal;font-weight:800;text-align:center;box-sizing:border-box}
@@ -246,7 +247,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WKFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612141442';
+const APPVER = '202612141449';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -693,7 +694,7 @@ async function home(){
   const t0 = h.todo[0];
   const Q = [['wallet','회비','#/dues'],['chart','결산','#/report'],['video','영상','#/videos'],['cal','일정','#/matches'],
              ['chat','요청사항','#/reqs'],['people','조직·회칙','#/org'],['mega','공지','#/notices'],['book','설명서','manual.html?r=' + manualRole()]];
-  V(`<div class="top"><img src="${LOGO}" alt=""><b>${CLUB} 축구회</b><a class="bell" href="#/me/noti" aria-label="알림">${ico('bell')}${UNREAD ? `<i>${UNREAD > 99 ? '99+' : UNREAD}</i>` : ''}</a></div>
+  V(`<div class="top"><a href="#/me" aria-label="내정보" style="display:flex;flex:none">${avi(ME.photo, 40, '내 프로필 사진')}</a><b>${CLUB} 축구회</b><a class="bell" href="#/me/noti" aria-label="알림">${ico('bell')}${UNREAD ? `<i>${UNREAD > 99 ? '99+' : UNREAD}</i>` : ''}</a></div>
     <div class="hello"><div class="s">${esc(ME.name)}님, 안녕하세요</div>${head ? `<h1>${head}</h1>` : ''}</div>
     <div id="stodo"></div>
     <div id="startbox"></div><div id="awbox"></div>

@@ -246,7 +246,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WXFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612141331';
+const APPVER = '202612141345';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -695,7 +695,7 @@ async function home(){
   V(`<div class="top"><img src="${LOGO}" alt=""><b>${CLUB} 축구회</b><a class="bell" href="#/me/noti" aria-label="알림">${ico('bell')}${UNREAD ? `<i>${UNREAD > 99 ? '99+' : UNREAD}</i>` : ''}</a></div>
     <div class="hello"><div class="s">${esc(ME.name)}님, 안녕하세요</div>${head ? `<h1>${head}</h1>` : ''}</div>
     <div id="stodo"></div>
-    <div id="startbox"></div>
+    <div id="startbox"></div><div id="awbox"></div>
     ${t0 ? `<a class="todo" href="#/${t0.kind}/${t0.id}"><span class="n">${h.todo.length}</span><span class="grow"><b>처리할 결재가 있어요</b><div class="s">${esc(t0.title)}${h.todo.length > 1 ? ` 외 ${h.todo.length - 1}건` : ''}</div></span>${ico('chev', 18)}</a>` : ''}
     ${nx ? card('다음 경기', `<a href="#/match/${nx.id}" style="display:flex;gap:14px;align-items:center;margin-top:6px">
         <div class="date" style="width:60px;padding:9px 0;background:#191F28;color:#fff"><div class="dm" style="color:#C9CED6">${days == 0 ? '오늘' : 'D-' + days}</div><div class="dd">${new Date(nx.starts_at).getDate()}</div></div>
@@ -712,6 +712,7 @@ async function home(){
     ${h.dues_amount > 0 && h.mydue && h.mydue != '해당없음' ? `<a class="card" href="#/dues" style="display:flex;align-items:center;gap:12px"><div class="grow"><div class="sub" style="margin:0">이번 달 내 회비</div><div style="font-weight:800;font-size:18px">${yen(h.dues_amount)}</div></div>${dueTag(h.mydue)}</a>` : ''}`);
   a2hsHint();
   if(nx) wxFill('#nxwx', nx.starts_at); startList();
+  rpc('awards', { p_token: TOKEN || '', p_action: 'state', p_d: {} }).then(r => { const b = $('#awbox'); if(!b || !r || !r.open) return; b.innerHTML = `<a class="card" href="#/awards/${r.open}" style="display:flex;align-items:center;gap:12px;background:#FFF4CC"><span style="font-size:28px">🏆</span><span class="grow"><b>${r.open} 연말 시상 발표</b><div class="sub" style="margin:2px 0 0;color:#5C4700">올해의 MVP·출석왕·카풀왕을 확인해 보세요</div></span>${ico('chev', 18)}</a>` }).catch(() => {});
   rpc('settle', { p_token: TOKEN || '', p_action: 'mine', p_d: {} }).then(r => { const l = (r && r.list) || [], b = $('#stodo'); if(!b || !l.length) return;
     b.innerHTML = `<a class="todo" href="#/report/${l[0].period}"><span class="n">${l.length}</span><span class="grow"><b>결산 발행 승인이 필요해요</b><div class="s">${esc(l[0].title)}${l.length > 1 ? ` 외 ${l.length - 1}건` : ''}</div></span>${ico('chev', 18)}</a>` }).catch(() => {});
 }
@@ -1091,6 +1092,46 @@ async function startList(){
     ${T.map(([t, ok, h]) => ok ? `<div class="it" style="color:#0E7A3D"><span class="grow">✓ ${t}</span></div>` : `<a class="it" href="${h}"><span class="grow">○ ${t}</span>${ico('chev', 18)}</a>`).join('')}</div>`;
   $('#stOff').onclick = () => { try { localStorage.setItem('wx_start_off', ME.id) } catch(_){} b.innerHTML = '' };
 }
+// ───── 연말 시상 (운영진 누구나 공개 전까지 회원에게 숨김) + 경기 MVP 투표 ─────
+const awApi = (action, d = {}) => rpc('awards', { p_token: TOKEN || '', p_action: action, p_d: d }).then(r => { if(r && r.err){ toast(r.err); throw new Error(r.err) } return r });
+const AWD = [['mvp','⭐','올해의 MVP'], ['attend','📅','출석왕'], ['carpool','🚗','카풀왕'], ['rookie','🌱','신인상'], ['guest','🙋','게스트 초대왕']];
+async function awardsPage(yy){
+  const y = +yy || new Date(Date.now() + 8 * 3600e3).getUTCFullYear(); let r; try { r = await awApi('get', { year: y }) } catch(_){ return }
+  if(r.hidden) return V(`<div class="empty" style="padding-top:60px">🏆<br><br>${y}년 연말 시상은 아직 공개 전이에요<br><span class="sub">운영진이 공개하면 알림으로 알려 드려요</span></div>`);
+  const top = k => (r[k] || [])[0], man = r.manual || [];
+  const tile = (icon, t, w, sub) => `<div style="background:var(--soft);border-radius:14px;padding:12px"><div class="sub" style="margin:0">${icon} ${t}</div><div style="font-size:17px;font-weight:800;margin-top:2px">${w ? esc(w) : '<span class="sub" style="margin:0">기록 없음</span>'}</div>${sub ? `<div class="sub" style="margin:2px 0 0;font-size:12px">${esc(sub)}</div>` : ''}</div>`;
+  const tiles = AWD.map(([k, i, t]) => { const a = top(k); return tile(i, t, a && a.name, a && a.s) }).join('')
+    + tile('🤝', '공로상', man[0] && man[0].name, man[0] ? man[0].reason + (man.length > 1 ? ` 외 ${man.length - 1}명` : '') : (r.staff ? '운영진이 정해요' : ''));
+  const tops = AWD.map(([k, i, t]) => `<div style="margin-top:10px"><b>${i} ${t}</b>${(r[k] || []).map((a, n) => `<div class="it" style="padding:6px 0"><span style="width:22px;font-weight:800">${n + 1}</span><span class="grow">${esc(a.name)}</span><span class="sub" style="margin:0">${esc(a.s)}</span></div>`).join('') || '<div class="sub">기록 없음</div>'}</div>`).join('');
+  V(`${r.staff && !r.opened ? `<div class="card" style="background:#FFF4CC"><div class="ct"><span>🔒 비공개 · 운영진 미리보기</span></div><div class="hint" style="margin:0 0 8px;color:#5C4700">회원에게는 아직 안 보여요. 기록은 12월 31일까지 자동으로 계속 바뀌어요. 공개하면 전체 회원에게 알림이 가요.</div><button class="btn" id="awOpen">회원에게 공개하기</button></div>` : ''}
+    <div class="hero" style="text-align:center"><div style="font-size:34px">🏆</div><h1 class="ht" style="font-size:23px;margin:4px 0 0">${y} W.K.S.C 시상</h1>
+      <div class="hs" style="margin-top:4px">${y}년 경기 ${r.matches}번 기록 기준${r.opened ? ` · ${fdt(r.opened_at).slice(0, 10)} 발표` : ''}</div>
+      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:14px;text-align:left">${tiles}</div>
+      ${(r.perfect || []).length ? `<div class="sub" style="margin:12px 0 0;text-align:left">🎖 개근상 (결석 0회) · ${r.perfect.map(esc).join(', ')}</div>` : ''}</div>
+    ${man.length ? card('🤝 공로상', man.map((a, n) => `<div class="it"><div class="grow"><b>${esc(a.name)}</b><div class="sub" style="margin:0">${esc(a.reason || '')}</div></div>${r.staff ? `<button class="btn b-ghost sm" style="width:auto;margin:0" onclick="awManDel(${y},${n})">빼기</button>` : ''}</div>`).join('')) : ''}
+    ${r.staff ? `<button class="btn b-ghost" id="awMan">🤝 공로상 수상자 추가</button>` : ''}
+    <details class="card"><summary style="font-weight:800;cursor:pointer">부문별 TOP 3 펼쳐 보기</summary>${tops}
+      <div class="hint" style="margin-top:10px">MVP: 경기마다 참석자 투표 1위 횟수 · 출석왕: 참석 경기 수(같으면 출석률) · 카풀왕: 운행 횟수(같으면 태운 인원) · 신인상: 올해 가입 회원 중 출석 1위 · 게스트 초대왕: 데려온 게스트 수 · 개근상: 가입 후 모든 경기 참석(3경기 이상)</div></details>
+    <button class="btn" id="awShare">시상 결과 복사 (위챗에 공유)</button>
+    ${r.staff && r.opened ? `<button class="btn b-ghost" id="awClose" style="color:var(--sub)">다시 비공개로 돌리기</button>` : ''}`);
+  window._aw = r;
+  $('#awShare').onclick = () => copyText(`🏆 ${y} W.K.S.C 연말 시상\n\n` + AWD.map(([k, i, t]) => { const a = top(k); return `${i} ${t}: ${a ? a.name + ' (' + a.s + ')' : '-'}` }).join('\n')
+    + (man.length ? '\n' + man.map(a => `🤝 공로상: ${a.name}${a.reason ? ' (' + a.reason + ')' : ''}`).join('\n') : '') + ((r.perfect || []).length ? `\n🎖 개근상: ${r.perfect.join(', ')}` : '') + '\n\n모두 수고 많으셨습니다! 👏');
+  if($('#awOpen')) $('#awOpen').onclick = async () => { if(!await ask(`${y}년 연말 시상을 회원에게 공개할까요?`, { msg: '홈에 발표 배너가 뜨고 전체 회원에게 알림이 가요.', ok: '공개하기' })) return; try { await awApi('open', { year: y }); toast('공개했어요') } catch(_){} awardsPage(y) };
+  if($('#awClose')) $('#awClose').onclick = async () => { if(!await ask('다시 비공개로 돌릴까요?', { msg: '회원 화면에서 시상이 사라져요.', ok: '비공개로', danger: true })) return; try { await awApi('close', { year: y }); toast('비공개로 돌렸어요') } catch(_){} awardsPage(y) };
+  if($('#awMan')) $('#awMan').onclick = async () => { const v = await ask('공로상 수상자', { inputs: [{ label: '이름', ph: '예) 김재원' }, { label: '사유 (한 줄)', ph: '예) 1년간 구장 예약 담당' }], ok: '추가' }); if(!v || !v[0].trim()) return;
+    try { await awApi('manual', { year: y, list: [...man, { name: v[0].trim().slice(0, 20), reason: v[1].trim().slice(0, 60) }].slice(0, 6) }); toast('추가했어요') } catch(_){} awardsPage(y) };
+}
+async function awManDel(y, n){ const man = ((window._aw || {}).manual || []).filter((_, i) => i != n); try { await awApi('manual', { year: y, list: man }) } catch(_){} awardsPage(y) }
+async function mvpBox(mid){
+  const b = $('#mvpbox'); if(!b) return; let r; try { r = await awApi('mvpGet', { id: mid }) } catch(_){ return } if(!r || r.none || !$('#mvpbox')) return;
+  if(r.closed){ if(!r.result || !r.result.length) return; const w = r.result[0];
+    b.innerHTML = card('⭐ 이 경기 MVP', `<div style="font-size:20px;font-weight:800">${esc(r.result.filter(x => x.v == w.v).map(x => x.name).join(', '))}</div><div class="sub" style="margin:2px 0 0">${w.v}표 · 총 ${r.n}명 투표${r.result.length > 1 ? ' · 2위 이하: ' + r.result.filter(x => x.v < w.v).map(x => esc(x.name) + ' ' + x.v + '표').join(', ') : ''}</div>`); return }
+  b.innerHTML = card('⭐ 오늘의 MVP 투표', `<div class="sub" style="margin:0 0 8px">${r.n}명 투표 · ${mdhm(r.closes)} 마감 · 결과는 마감 후 공개${r.can ? ' · 본인 제외 1명' : ''}</div>
+    ${r.can ? `<div class="chips">${r.cands.map(c => `<button class="chip${r.mine == c.id ? ' on' : ''}" style="${r.mine == c.id ? 'background:#191F28;color:#fff' : ''}" onclick="mvpVote(${mid},${c.id})">${esc(c.name)}${r.mine == c.id ? ' ✓' : ''}</button>`).join('') || '<span class="sub">다른 참석자가 없어요</span>'}</div>
+      <div class="hint" style="margin-top:6px">${r.mine ? '마감 전까지 바꿀 수 있어요' : '이 경기에서 가장 잘한 사람을 골라 주세요'} · 연말 '올해의 MVP'에 반영돼요</div>` : '<div class="sub" style="margin:0">이 경기 참석자만 투표할 수 있어요</div>'}`);
+}
+async function mvpVote(mid, t){ try { await awApi('mvpVote', { id: mid, target: t }); toast('투표했어요') } catch(_){} mvpBox(mid) }
 // ───── 결산 발행 결재 (요청 → 감사 확인 → 회장 승인 → 전체 공지) ─────
 async function settleApi(action, d = {}){ const r = await rpc('settle', { p_token: TOKEN || '', p_action: action, p_d: d }); if(r && r.err){ toast(r.err); throw new Error(r.err) } return r }
 async function pubBox(period, title, body){
@@ -1491,6 +1532,7 @@ async function reportPage(){
     ${RM ? '' : `<button class="btn" id="rx">📒 ${r.year}년 엑셀 장부 내려받기 (기존 양식)</button><div class="hint" style="margin:6px 2px 0">연간결산 · 회비 · 1~12월 지출입 시트가 기존 지출입내역서 모양으로 들어가요.</div>`}
     <button class="btn b-ghost" id="rc">이 기간 내역 엑셀(CSV) 내려받기</button>
     ${RM ? '' : '<button class="btn" onclick="share(window._sh)">결산 요약 복사 (위챗에 공유)</button>'}
+    ${RM ? '' : '<div id="awlink"></div>'}
     ${RM ? '' : card('연말 결산 발행', '<div class="hint" style="margin:0 0 4px">발행 요청 → 감사 확인 · 회장 승인 → 전체 공지 자동 발행</div><div id="pubbox"></div>')}
     <div class="hint" style="margin-top:10px">지급완료된 건만, 지급한 날짜 기준으로 계산합니다. 전기 이월 = 이 기간 이전까지의 잔액.</div>`);
   if(RM) monthClose(r, end);
@@ -1502,6 +1544,7 @@ async function reportPage(){
     window._sh += `\n\n👥 회원 ${ro.active}명 · 신입 ${(ro.joined || []).length}명${(ro.joined || []).length ? ' (' + ro.joined.map(x => x.name).join(', ') + ')' : ''} · 탈퇴 ${(ro.left || []).length}명${(ro.left || []).length ? ' (' + ro.left.map(x => x.name).join(', ') + ')' : ''}`
       + `\n💰 회비 수입 ${yen(((r.icats || []).find(c => c.cat == '회비') || {}).amt || 0)} · 연납 ${(du.yearly || []).length}명 · 월납 ${(du.monthly || []).length}명 · 면제 ${(du.exempt || []).length}명`
       + (dn.length ? `\n🙏 찬조 ${yen(dn.reduce((a, x) => a + +x.total, 0))}\n` + dn.map(x => `· ${x.who} ${yen(x.total)}`).join('\n') : '') }
+  if(!RM) rpc('awards', { p_token: TOKEN || '', p_action: 'state', p_d: {} }).then(a => { const b = $('#awlink'); const op = !!(a && (a.years || []).includes(r.year)); if(!b || !(isStaff() || op)) return; b.innerHTML = `<a class="card" href="#/awards/${r.year}" style="display:flex;align-items:center;gap:12px"><span style="font-size:26px">🏆</span><span class="grow"><b>${r.year} 연말 시상</b><div class="sub" style="margin:2px 0 0">${op ? '공개됨' : '🔒 비공개 · 운영진 미리보기'}</div></span>${ico('chev', 18)}</a>` }).catch(() => {});
   if(!RM) pubBox(String(r.year), `${r.year}년 연말 결산`, window._sh + '\n\n자세한 내역은 앱 [결산]에서 볼 수 있습니다.');
   $('#ry').onchange = e => { RY = +e.target.value; reportPage() };
   if($('#rx')) $('#rx').onclick = async e => {
@@ -1856,7 +1899,7 @@ async function matchDetail(id){
         <div class="grow" style="font-size:14px;line-height:1.5"><b>${esc(m.venue || '')}</b>${m.address ? `<br><span style="color:#4E5968">${esc(m.address)}</span>` : ''}</div>
         <button class="btn b-ghost sm" style="width:auto;margin:0;white-space:nowrap;background:#fff" onclick="copyText(${esc(JSON.stringify(placeText(m)))})">주소 복사</button></div>` : ''}
       ${m.memo ? `<div class="txt" style="margin-top:12px;background:var(--soft);border-radius:10px;padding:10px 12px">${esc(m.memo)}</div>` : ''}</div>
-    <div id="mwx"></div>
+    <div id="mwx"></div><div id="mvpbox"></div>
     ${r.opp ? `<div class="card"><div class="ct"><span>상대팀 공략</span><span class="sub" style="margin:0">${r.opp.games ? `지난 대결 ${r.opp.games}번` : '첫 대결'}</span></div>
       ${r.opp.memo ? `<div class="omemo">${esc(r.opp.memo.length > 140 ? r.opp.memo.slice(0, 140) + '…' : r.opp.memo)}</div><div class="hint" style="margin-top:6px">${esc(r.opp.memo_by || '')} · ${fdt(r.opp.memo_at)}</div>` : '<div class="sub">아직 공략 메모가 없어요</div>'}
       ${r.opp.last ? `<div class="hint" style="margin-top:8px">지난 BAD: “${esc(r.opp.last.body.length > 40 ? r.opp.last.body.slice(0, 40) + '…' : r.opp.last.body)}”${r.opp.notes > 1 ? ` 외 ${r.opp.notes - 1}개` : ''}</div>` : ''}
@@ -1898,6 +1941,7 @@ async function matchDetail(id){
   window._sh = ATTEND ? `출책해 주세요: ${head}\n${m.venue || ''} · ${m.format}\n마감 ${mdhm(dl)} · 현재 참석 ${yes.length}${gy ? '+' + gy : ''}명` : `경기 일정: ${head}\n${m.venue || ''} · ${m.format}`;
   if($('#glink')) $('#glink').onclick = () => guestLinkCopy(m.id, `⚽ ${head}\n${m.venue || ''}${m.format ? ' · ' + m.format : ''}`);
   if(!m.canceled && !past) wxFill('#mwx', m.starts_at, true);
+  if(!m.canceled && new Date(m.starts_at) < new Date()) mvpBox(m.id);
   if($('#jl2')) $('#jl2').onclick = () => { let i = 0; copyText(`#接龙\n${head}\n${m.venue || ''}\n\n` + yes.map(a => [`${++i}. ${a.name}`, ...(a.guests || []).map(g => `${++i}. ${g} (게스트·${a.name})`)].join('\n')).join('\n') + LG.map(g => `\n${++i}. ${g.name} (게스트·링크 신청)`).join('') + `\n\n참석 ${yes.length}명${gy ? ' + 게스트 ' + gy + '명' : ''}`) };
   if($('#rmd')) $('#rmd').onclick = async () => { const x = await api('rsvpRemind', { id:m.id }); toast(`${x.n}명에게 알림을 보냈어요`) };
   if($('#gadd')) $('#gadd').onsubmit = async e => { e.preventDefault(); const n = $('#gnm').value.trim(); if(!n) return toast('게스트 이름을 넣으세요');
@@ -2304,7 +2348,7 @@ const ROUTES = [
   [/^#\/notice\/(\d+)$/, noticePage, 'home'], [/^#\/signups\/(\d+)$/, signupsPage, 'home'],
   [/^#\/election\/new$/, () => electionNew(), 'home'], [/^#\/election\/(\d+)$/, electionPage, 'home'],
   [/^#\/reqs$/, reqsPage, 'home'], [/^#\/req\/(\d+)$/, reqsPage, 'home'],
-  [/^#\/org$/, org, 'home'], [/^#\/rules$/, () => rulesPage(), 'home'], [/^#\/me$/, () => mePage(), 'me'], [/^#\/me\/(\w+)$/, mePage, 'me']
+  [/^#\/awards$/, () => awardsPage(), 'home'], [/^#\/awards\/(\d{4})$/, awardsPage, 'home'], [/^#\/org$/, org, 'home'], [/^#\/rules$/, () => rulesPage(), 'home'], [/^#\/me$/, () => mePage(), 'me'], [/^#\/me\/(\w+)$/, mePage, 'me']
 ];
 async function route(){
   const gm = (location.hash || '').match(/^#\/g\/(\d{1,12}-[a-z0-9]{10,40})$/); if(gm) return guestPage(gm[1]).catch(() => V('<div class="empty">불러오지 못했습니다</div>'));

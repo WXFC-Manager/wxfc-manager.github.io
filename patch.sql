@@ -1,4 +1,4 @@
--- 패치: 게스트 신청 링크 + 회비 화면 오류 수정 · 가입일 바로잡기 + 결산 발행 결재(감사·회장 승인) + 월말 결산 알림 + 탈퇴 예정자(미납 3개월) + 총무 업무 …
+-- 패치: 연말 시상·경기 MVP + 게스트 신청 링크 + 회비 화면 오류 수정 · 가입일 바로잡기 + 결산 발행 결재(감사·회장 승인) + 월말 결산 알림 + 탈퇴 예정자(미납 3개월) + 총무 업무 …
 set search_path=public, extensions;
 -- ───── 총무 업무: 용품 현황 · 구매처 · 업무 안내 · 신입 지급품 (가입 승인 시 총무에게 알림) ─────
 alter table members add column if not exists kit_at timestamptz;
@@ -512,4 +512,95 @@ begin
  return jsonb_build_object('err','알 수 없는 요청');
 end $$;
 grant execute on function guests(text,text,jsonb) to anon, authenticated;
+-- 연말 시상: 경기 MVP 투표(경기 시작 후 48시간, 참석자만, 본인 제외 1표) + 부문별 자동 집계 + 공로상(운영진 입력)
+-- 운영진 누구나 '회원에게 공개' 전까지 회원에게는 숨김
+create table if not exists mvp_votes(
+ match_id bigint references matches(id) on delete cascade, voter_id bigint references members(id) on delete cascade,
+ target_id bigint references members(id) on delete cascade, at timestamptz default now(), primary key(match_id, voter_id));
+alter table mvp_votes enable row level security;
+create table if not exists awards_cfg(year int primary key, opened boolean default false, opened_at timestamptz, opened_by text, manual jsonb default '[]');
+alter table awards_cfg enable row level security;
+
+create or replace function awards(p_token text, p_action text, p_d jsonb default '{}')
+returns jsonb language plpgsql security definer set search_path=public, extensions as $$
+declare me members; staff boolean; m matches; y int; c awards_cfg; att boolean; res jsonb; ys timestamptz; ye timestamptz;
+begin
+ select x.* into me from sessions s join members x on x.id = s.member_id
+  where s.token::text = p_token and x.approved and s.created_at > now() - interval '180 days';
+ if me.id is null then return jsonb_build_object('err','다시 로그인해 주세요','auth',true); end if;
+ staff := me.role in ('회장','부회장','총무','감독','코치') or coalesce(me.dev,false);
+
+ if p_action in ('mvpGet','mvpVote') then
+  select * into m from matches where id=(p_d->>'id')::bigint;
+  if m.id is null or coalesce(m.canceled,false) or now() < m.starts_at then return jsonb_build_object('none',true); end if;
+  att := exists(select 1 from attends where match_id=m.id and member_id=me.id and status='참석');
+  if p_action = 'mvpVote' then
+   if now() > m.starts_at + interval '48 hours' then return _err('투표가 마감되었습니다'); end if;
+   if not att then return _err('이 경기 참석자만 투표할 수 있습니다'); end if;
+   if (p_d->>'target')::bigint = me.id then return _err('본인에게는 투표할 수 없습니다'); end if;
+   if not exists(select 1 from attends where match_id=m.id and member_id=(p_d->>'target')::bigint and status='참석') then return _err('참석자 중에서 골라 주세요'); end if;
+   insert into mvp_votes(match_id,voter_id,target_id) values(m.id, me.id, (p_d->>'target')::bigint)
+    on conflict(match_id,voter_id) do update set target_id=excluded.target_id, at=now();
+  end if;
+  return jsonb_build_object('closes', m.starts_at + interval '48 hours', 'closed', now() > m.starts_at + interval '48 hours', 'can', att,
+   'mine', (select target_id from mvp_votes where match_id=m.id and voter_id=me.id),
+   'n', (select count(*) from mvp_votes where match_id=m.id),
+   'cands', coalesce((select jsonb_agg(jsonb_build_object('id',a.member_id,'name',x.name) order by x.name) from attends a join members x on x.id=a.member_id
+     where a.match_id=m.id and a.status='참석' and a.member_id <> me.id),'[]'::jsonb),
+   'result', case when now() > m.starts_at + interval '48 hours' then coalesce((select jsonb_agg(jsonb_build_object('name',x.name,'v',t.v) order by t.v desc, x.name)
+     from (select target_id, count(*) v from mvp_votes where match_id=m.id group by 1 order by 2 desc limit 3) t join members x on x.id=t.target_id),'[]'::jsonb) end);
+ end if;
+
+ y := coalesce(nullif(p_d->>'year','')::int, extract(year from now() at time zone 'Asia/Shanghai')::int);
+ select * into c from awards_cfg where year=y;
+
+ if p_action = 'state' then  -- 홈 배너용: 공개된 올해/작년 시상
+  return jsonb_build_object('open', (select max(year) from awards_cfg where opened and opened_at > now() - interval '60 days'),
+   'years', coalesce((select jsonb_agg(year) from awards_cfg where opened),'[]'::jsonb));
+ end if;
+ if p_action in ('open','close') then
+  if not staff then return _err('운영진만 할 수 있습니다'); end if;
+  insert into awards_cfg(year) values(y) on conflict do nothing;
+  update awards_cfg set opened = (p_action='open'), opened_at = case when p_action='open' then now() end, opened_by = me.name where year=y;
+  if p_action = 'open' then perform _notify(_ids(null), '🏆 '||y||' W.K.S.C 연말 시상 발표', '올해의 MVP·출석왕·카풀왕 등 수상자를 확인해 보세요', '#/awards/'||y); end if;
+  return jsonb_build_object('ok',true);
+ end if;
+ if p_action = 'manual' then
+  if not staff then return _err('운영진만 할 수 있습니다'); end if;
+  if jsonb_typeof(p_d->'list') <> 'array' or jsonb_array_length(p_d->'list') > 6 then return _err('잘못된 입력'); end if;
+  insert into awards_cfg(year, manual) values(y, p_d->'list') on conflict(year) do update set manual = excluded.manual;
+  return jsonb_build_object('ok',true);
+ end if;
+ if p_action <> 'get' then return _err('알 수 없는 요청'); end if;
+ if not coalesce(c.opened,false) and not staff then return jsonb_build_object('hidden',true); end if;
+
+ ys := make_timestamptz(y,1,1,0,0,0,'Asia/Shanghai'); ye := make_timestamptz(y+1,1,1,0,0,0,'Asia/Shanghai');
+ with mm as (select id, starts_at from matches where starts_at >= ys and starts_at < ye and starts_at < now() and not coalesce(canceled,false)),
+ mem as (select id, name, joined_on from members where approved and left_at is null and not coalesce(dev,false)),
+ st0 as (select x.id, x.name, x.joined_on,
+   (select count(*) from mm where x.joined_on is null or mm.starts_at >= x.joined_on) total0,
+   (select count(*) from attends a join mm on mm.id=a.match_id where a.member_id=x.id and a.status='참석') yes,
+   (select coalesce(sum(jsonb_array_length(coalesce(a.guests,'[]'))),0) from attends a join mm on mm.id=a.match_id where a.member_id=x.id and a.status='참석') gst,
+   (select count(*) from rides r join mm on mm.id=r.match_id where r.driver_id=x.id) drv,
+   (select count(*) from ride_pax p join rides r on r.id=p.ride_id join mm on mm.id=r.match_id where r.driver_id=x.id) pax
+  from mem x),
+ st as (select st0.*, greatest(total0, yes) total from st0),
+ win as (select v.target_id id, count(*) wins from (select match_id, target_id, count(*) n, rank() over (partition by match_id order by count(*) desc) rk
+   from mvp_votes v join mm on mm.id=v.match_id where mm.starts_at < now() - interval '48 hours' group by 1,2) v where rk=1 group by 1)
+ select jsonb_build_object(
+  'mvp', coalesce((select jsonb_agg(jsonb_build_object('name',st.name,'v',w.wins,'s','경기 MVP '||w.wins||'회') order by w.wins desc, st.yes desc) from (select * from win order by wins desc limit 3) w join st on st.id=w.id),'[]'),
+  'attend', coalesce((select jsonb_agg(jsonb_build_object('name',name,'v',yes,'s',yes||'경기 · 출석률 '||round(yes*100.0/greatest(total,1))||'%') order by yes desc, yes*1.0/greatest(total,1) desc)
+    from (select * from st where yes > 0 order by yes desc, yes*1.0/greatest(total,1) desc limit 3) t),'[]'),
+  'carpool', coalesce((select jsonb_agg(jsonb_build_object('name',name,'v',drv,'s','운행 '||drv||'회 · '||pax||'명 태움') order by drv desc, pax desc)
+    from (select * from st where drv > 0 order by drv desc, pax desc limit 3) t),'[]'),
+  'rookie', coalesce((select jsonb_agg(jsonb_build_object('name',name,'v',yes,'s',to_char(joined_on,'FMMM')||'월 가입 · '||yes||'경기 출석') order by yes desc)
+    from (select * from st where joined_on >= make_date(y,1,1) and joined_on < make_date(y+1,1,1) and yes > 0 order by yes desc limit 3) t),'[]'),
+  'guest', coalesce((select jsonb_agg(jsonb_build_object('name',name,'v',gst,'s','게스트 '||gst||'명') order by gst desc)
+    from (select * from st where gst > 0 order by gst desc limit 3) t),'[]'),
+  'perfect', coalesce((select jsonb_agg(name order by name) from st where total >= 3 and yes >= total),'[]'),
+  'matches', (select count(*) from mm)) into res;
+ return res || jsonb_build_object('year', y, 'opened', coalesce(c.opened,false), 'opened_at', c.opened_at, 'opened_by', c.opened_by,
+   'manual', coalesce(c.manual,'[]'::jsonb), 'staff', staff);
+end $$;
+grant execute on function awards(text,text,jsonb) to anon, authenticated;
 select '설치 완료' as result;

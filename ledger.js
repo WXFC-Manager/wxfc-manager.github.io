@@ -187,4 +187,5 @@
   }
 
   window.ledgerXlsx = (L, R) => book([summarySheet(L, R), duesSheet(L, R), ...monthSheets(L)]);
+  window.ledgerMonthXlsx = (L, m) => book([monthSheets(L)[m - 1]]);
 })();

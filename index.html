@@ -173,6 +173,10 @@ nav a.on{color:var(--ink);font-weight:700}
 .ot{display:inline-block;font-size:12px;font-weight:700;border-radius:6px;padding:1px 6px;margin-left:4px}.ot-l{background:#FFECEC;color:#B3101E}.ot-g{background:#E7F6EC;color:#0E7A3D}
 .chips{display:flex;flex-wrap:wrap;gap:6px}.chip{border:0;background:var(--soft);color:var(--ink);border-radius:99px;padding:6px 11px;font:inherit;font-size:13px;font-weight:600}
 .car{border-top:1px solid var(--line);padding:14px 0 12px}.car:first-of-type{border-top:0;padding-top:4px}.seatrow{display:flex;gap:4px;margin:8px 0}.seat{width:26px;height:26px;border-radius:8px;background:var(--soft);font-size:11px;display:flex;align-items:center;justify-content:center;font-weight:700;color:#4E5968}.seat.on{background:var(--navy);color:#fff}
+.dg{border-top:1px solid var(--line)}.dg:first-child{border-top:0}.dg summary{list-style:none;display:flex;align-items:center;gap:10px;padding:12px 2px;cursor:pointer}.dg summary::-webkit-details-marker{display:none}
+.dg .bar{display:block;height:5px;background:var(--soft);border-radius:99px;margin-top:6px}.dg .bar span{display:block;height:100%;border-radius:99px}
+.dg .chev{color:#8B95A1;font-size:12px;transition:transform .15s}.dg[open] .chev{transform:rotate(180deg)}
+.dr{display:flex;gap:10px;align-items:center;padding:8px 2px 8px 12px;font-size:14px;color:inherit;text-decoration:none;border-left:3px solid var(--soft);margin:0 0 2px 2px}.dr .dd{color:#4E5968;width:42px;flex:none;font-size:13px;font-weight:500}
 </style>
 </head>
 <body>
@@ -242,7 +246,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WXFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612140942';
+const APPVER = '202612141023';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -968,7 +972,110 @@ async function setDue(id, status, prev){
 }
 
 // ───── 결산 (월별·연간) ─────
-let RY = null, RM = 0;
+let RY = null, RM = 0, RDT = '지출';
+// 결산 한눈에 보기: 이월 → 수입(항목별) → 지출(항목별) → 잔액을 한 카드에. 항목을 누르면 건별 내역이 펼쳐짐
+function glance(r, end){
+  const flow = (k, v, c, b) => `<div style="display:flex;justify-content:space-between;align-items:baseline;padding:6px 2px;${b ? 'border-top:2px solid var(--ink);margin-top:4px;padding-top:10px;font-weight:800;font-size:18px' : 'font-size:15px'}"><span>${k}</span><span style="color:${c || 'inherit'};white-space:nowrap">${v}</span></div>`;
+  const sec = (type, sign, color) => { const L = r.list.filter(p => p.type == type), t = L.reduce((a, p) => a + +p.amount, 0);
+    return `<div style="display:flex;justify-content:space-between;align-items:center;margin:16px 2px 2px"><b style="font-size:16px;color:${color}">${sign} ${type}</b><span class="sub" style="margin:0">${L.length}건 · <b style="color:${color}">${yen(t)}</b></span></div>${detailGroups(r.list, type, RM)}` };
+  return flow('전기 이월', yen(r.carry)) + flow('+ 수입', '+' + yen(r.income), 'var(--green)') + flow('− 지출', '−' + yen(r.spend), '#B3261E') + flow(RM ? '= 월말 잔액' : '= 연말 잔액', yen(end), 'var(--navy)', 1)
+    + sec('수입', '＋', 'var(--green)') + sec('지출', '－', 'var(--ink)')
+    + '<div class="hint" style="margin-top:10px">항목을 누르면 건별 내역이 펼쳐져요. 건을 누르면 영수증·결재 기록을 볼 수 있어요.</div>';
+}
+// 결산 상세 내역: 수입/지출 탭 → 항목별로 접기(건수·소계·비율) → 펼치면 날짜·내용·금액
+function detailGroups(list, type, month){
+  const L = list.filter(p => p.type == type); if(!L.length) return `<div class="sub" style="padding:6px 2px">${type} 내역이 없어요</div>`;
+  const tot = L.reduce((a, p) => a + +p.amount, 0), G = {};
+  L.forEach(p => { (G[p.category || '기타'] = G[p.category || '기타'] || []).push(p) });
+  const md = t => { const d = new Date(t); return month ? `${d.getMonth() + 1}/${d.getDate()}` : `${d.getMonth() + 1}/${d.getDate()}` };
+  return Object.entries(G).sort((a, b) => b[1].reduce((x, p) => x + +p.amount, 0) - a[1].reduce((x, p) => x + +p.amount, 0)).map(([k, g], i) => {
+    const sum = g.reduce((a, p) => a + +p.amount, 0), pct = Math.round(sum * 100 / (tot || 1));
+    const rows = month ? g : g.slice().sort((a, b) => String(a.t).localeCompare(String(b.t)));
+    return `<details class="dg"><summary><span class="grow"><b>${esc(k)}</b> <span class="sub" style="display:inline;margin:0">${g.length}건 · ${pct}%</span>
+        <span class="bar"><span style="width:${pct}%;background:${type == '수입' ? 'var(--green)' : 'var(--ink)'}"></span></span></span><b style="white-space:nowrap;color:${type == '수입' ? 'var(--green)' : 'inherit'}">${yen(sum)}</b><span class="chev">▾</span></summary>
+      ${rows.map(p => `<a class="dr" href="#/pay/${p.id}"><span class="dd">${md(p.t)}</span><span class="grow">${esc(p.title)}</span><span style="white-space:nowrap">${yen(p.amount)}</span></a>`).join('')}</details>`;
+  }).join('');
+}
+// 엑셀·월말 결산용 장부 데이터 (연도별, 1분 캐시)
+let LDC = {};
+async function ledgerData(y){
+  if(!window.ledgerXlsx) await new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'ledger.js?v=' + APPVER; sc.onload = ok; sc.onerror = no; document.head.appendChild(sc) });
+  if(LDC[y] && Date.now() - LDC[y].at < 60000) return LDC[y].L;
+  const L = await rpc('ledger', { p_token: TOKEN || '', p_year: y }); if(L && L.err) throw new Error(L.err);
+  LDC[y] = { at: Date.now(), L }; return L;
+}
+// 월말 결산: 회비 납부 현황 · 찬조 · 지출 상세 · 회원 변동 + 운영진방/전체 공지용 문구
+async function monthClose(r, end){
+  const box = $('#mclose'); if(!box) return;
+  let L, LV; try { [L, LV] = await Promise.all([ledgerData(r.year), leavingInfo()]) } catch(_){ return }
+  if(!$('#mclose') || !RM) return;
+  const m = RM, ym = `${r.year}-${String(m).padStart(2, '0')}`, P = L.pays.filter(p => +p.t.slice(5, 7) == m);
+  const ROLE = ['회장','부회장','총무','감독','코치'];
+  const act = L.members.filter(x => !x.left_at || String(x.left_at) >= ym + '-01');
+  const D = {}; L.dues.forEach(d => { (D[d.mid] = D[d.mid] || {})[d.ym] = d });
+  const paid = [], yearly = [], exempt = [], pause = [], none = [];
+  act.filter(x => !x.left_at).forEach(x => { const d = D[x.id] || {};
+    if(d[String(r.year)] && d[String(r.year)].status == '연납') yearly.push(x.name);
+    else if(d[ym]){ const st = d[ym].status; if(st == '납부') paid.push(`${x.name} ${yen(d[ym].amount)}`); else if(st == '면제') exempt.push(x.name); else if(st == '일시중단') pause.push(x.name); else none.push(x.name) }
+    else if(!(x.joined_on && String(x.joined_on) > ym + '-31')) none.push(x.name) });
+  const feeIn = P.filter(p => p.type == '수입' && p.category == '회비'), feeSum = feeIn.reduce((a, p) => a + +p.amount, 0);
+  const don = P.filter(p => p.type == '수입' && p.category == '찬조'), donSum = don.reduce((a, p) => a + +p.amount, 0);
+  const etcIn = P.filter(p => p.type == '수입' && !['회비','찬조'].includes(p.category));
+  const out = P.filter(p => p.type == '지출'), cats = {}; out.forEach(p => { (cats[p.category] = cats[p.category] || []).push(p) });
+  const joined = L.members.filter(x => x.joined_on && String(x.joined_on).startsWith(ym)), left = L.members.filter(x => x.left_at && String(x.left_at).startsWith(ym));
+  const md = t => `${+t.slice(5, 7)}/${+t.slice(8, 10)}`;
+  const line = (a, b, strong) => `<div style="display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-top:1px solid var(--line);font-size:14px${strong ? ';font-weight:800' : ''}"><span>${a}</span><span style="white-space:nowrap">${b}</span></div>`;
+  const nm = l => l.length ? l.map(esc).join(', ') : '<span class="sub" style="margin:0">없음</span>';
+  const sec = (t, n, body) => `<div style="padding:10px 0;border-top:1px solid var(--line)"><div style="display:flex;justify-content:space-between;font-weight:700"><span>${t}</span><span>${n}</span></div><div style="margin-top:4px;line-height:1.6;font-size:14px">${body}</div></div>`;
+  box.innerHTML = ''
+    + card('회비 납부 현황', `${sec('이번 달 납부', paid.length + '명', nm(paid))}${sec('연납 (완납)', yearly.length + '명', nm(yearly))}${sec('면제 · 일시중단', (exempt.length + pause.length) + '명', nm([...exempt, ...pause.map(x => x + '(중단)')]))}
+        ${sec('미납 · 기록 없음', none.length + '명', nm(none))}${LV.list.length ? sec('탈퇴 예정자', LV.list.length + '명', nm(LV.list.map(x => x.name))) : ''}
+        <div class="hint" style="margin-top:6px">'기록 없음'은 회비 화면에 이번 달 납부 표시가 없는 회원이에요. 회비 관리를 시작하면 미납으로 계산돼요.</div>`)
+    + ((joined.length || left.length) ? card('회원 변동', `${sec('신입', joined.length + '명', nm(joined.map(x => x.name)))}${sec('탈퇴', left.length + '명', nm(left.map(x => x.name)))}`) : '')
+    + card('결산 공유', `<div class="hint" style="margin:0 0 4px">순서: ① 운영진방에 먼저 올리고 → ② 이상 없으면 전체 공지</div>
+        <button class="btn" id="mc1">① 운영진방용 복사 (상세)</button><button class="btn b-ghost" id="mc2">② 전체 공지용 복사</button>
+        ${['회장','총무'].includes(ME.role) ? '<button class="btn b-ghost" id="mc3">② 앱 공지로 바로 올리기</button>' : ''}`);
+  const won = v => `${(+v).toLocaleString()}원`;
+  const head = `📊 ${r.year}년 ${m}월 월말 결산
+전월 이월 ${won(r.carry)}
+당월 수입 +${won(r.income)} / 당월 지출 -${won(r.spend)}
+월말 잔액 ${won(end)}`;
+  const outTxt = Object.entries(cats).map(([k, l]) => `· ${k} ${won(l.reduce((a, p) => a + +p.amount, 0))}`).join('\n');
+  const staffTxt = head + `
+
+[수입]
+` + (P.filter(p => p.type == '수입').map(p => `· ${md(p.t)} ${p.who || p.title} ${won(p.amount)}${p.category != '회비' ? ` (${p.category})` : ''}`).join('\n') || '· 없음')
+    + `
+
+[지출]
+` + (out.map(p => `· ${md(p.t)} ${p.title} ${won(p.amount)} (${p.category})`).join('\n') || '· 없음')
+    + `
+
+[회비] 납부 ${paid.length}명 · 연납 ${yearly.length}명 · 면제/중단 ${exempt.length + pause.length}명
+· 미납·기록 없음: ${none.join(', ') || '없음'}` + (LV.list.length ? `
+· 탈퇴 예정: ${LV.list.map(x => x.name).join(', ')}` : '')
+    + (joined.length || left.length ? `
+
+[회원] 신입 ${joined.map(x => x.name).join(', ') || '없음'} / 탈퇴 ${left.map(x => x.name).join(', ') || '없음'}` : '');
+  const allTxt = head + (outTxt ? `
+
+[지출 항목]
+${outTxt}` : '') + `
+
+[회비] 이번 달 회비 수입 ${won(feeSum)}` + (paid.length ? ` (${paid.length}명)` : '')
+    + (don.length ? `
+
+🙏 찬조 감사합니다 (${won(donSum)})
+` + don.map(p => `· ${p.who || p.title} ${won(p.amount)}`).join('\n') : '')
+    + (joined.length ? `
+
+🎉 신입: ${joined.map(x => x.name).join(', ')}` : '') + `
+
+자세한 내역은 앱 [결산]에서 볼 수 있습니다.`;
+  $('#mc1').onclick = () => share(staffTxt); $('#mc2').onclick = () => share(allTxt);
+  if($('#mc3')) $('#mc3').onclick = async () => { if(!await ask(`${m}월 결산을 전체 공지로 올릴까요?`, { msg:'운영진방에서 확인을 마친 뒤 올려 주세요. 모든 회원에게 알림이 가요.', ok:'공지 올리기' })) return;
+    await api('noticeSave', { title: `${r.year}년 ${m}월 월말 결산`, body: allTxt }); toast('공지로 올렸어요') };
+}
 // ───── 공지 (여러 개) ─────
 // 제목을 누르면 그 자리에서 내용이 펼쳐짐
 const noticeRow = n => `<details class="it" style="display:block${n.ended ? ';opacity:.55' : ''}"><summary style="cursor:pointer;list-style:none;display:flex;gap:8px;align-items:center">
@@ -1235,18 +1342,15 @@ async function reportPage(){
       <select id="ry" style="width:auto;margin:0;padding:7px 10px">${years.map(y => `<option value="${y}" ${y==r.year?'selected':''}>${y}년</option>`).join('')}</select></div>
       <div class="tabs" style="margin:6px 0 0">${[0,1,2,3,4,5,6,7,8,9,10,11,12].map(m => `<a class="tab ${RM==m?'on':''}" style="flex:none;padding:8px 11px" onclick="RM=${m};reportPage()">${m ? m + '월' : '연간'}</a>`).join('')}</div></div>
     <div class="hero"><div class="hs">${per} 결산</div>
-      <div class="hl">기간 지출</div><div class="ht">${yen(r.spend)}</div>
-      <div class="hr"><span>기간 수입 ${yen(r.income)}</span><span>기간 순액 ${net >= 0 ? '+' : ''}${yen(net)}</span></div></div>
-    <div class="card"><div class="ct">잔액 흐름</div><div style="display:flex;gap:8px">
-      ${box('전기 이월', yen(r.carry))}${box('기간 순액', (net >= 0 ? '+' : '') + yen(net), net >= 0 ? 'var(--green)' : '#B3261E')}${box('기말 잔액', yen(end), 'var(--navy)')}</div></div>
+      <div class="hl">${RM ? '월말' : '연말'} 잔액</div><div class="ht">${yen(end)}</div>
+      <div class="hr"><span style="color:var(--green)">수입 +${yen(r.income)}</span><span>지출 −${yen(r.spend)}</span><span>${net >= 0 ? '▲' : '▼'} ${yen(Math.abs(net))}</span></div></div>
+    ${card(`${per} 한눈에 보기`, glance(r, end))}
+    ${RM ? '<div id="mclose"></div>' : ''}
     ${(() => { if(RM) return '';
       const ro = r.roster || {}, du = r.duesum || {}, dn = r.donors || [], dtot = dn.reduce((a, x) => a + +x.total, 0), itot = r.income || 1;
       const names = (l, empty) => l && l.length ? l.map(x => esc(typeof x == 'string' ? x : x.name)).join(', ') : `<span class="sub" style="margin:0">${empty || '없음'}</span>`;
       const sec = (t, n, body) => `<div style="padding:10px 0;border-top:1px solid var(--line)"><div style="display:flex;justify-content:space-between;font-weight:700"><span>${t}</span><span>${n}</span></div><div style="margin-top:4px;line-height:1.6;font-size:14px">${body}</div></div>`;
-      return card(`${r.year}년 총결산`, `<div style="display:flex;gap:8px">${box('수입', yen(r.income), 'var(--green)')}${box('지출', yen(r.spend))}${box('연말 잔액', yen(end), 'var(--navy)')}</div>
-          <div style="font-weight:800;margin:14px 0 4px">수입 구성</div>
-          ${(r.icats || []).map(c => `<div class="it" style="padding:8px 0"><div class="grow">${esc(c.cat)} <span class="sub" style="display:inline;margin:0">${c.cnt}건</span><div style="height:6px;background:var(--soft);border-radius:99px;margin-top:6px"><div style="height:100%;width:${Math.round(c.amt * 100 / itot)}%;background:var(--green);border-radius:99px"></div></div></div><b style="margin-left:12px">${yen(c.amt)}</b></div>`).join('') || '<div class="sub">없음</div>'}`)
-        + card(`찬조 내역`, dn.length ? dn.map(x => `<div class="it" style="padding:9px 0;align-items:flex-start"><div class="grow"><b>${esc(x.who)}</b><div class="sub" style="margin:2px 0 0">${x.items.map(i => esc(i.title.replace(' · ' + x.who, '')) + ' ' + yen(i.amount)).join(' · ')}</div></div><b style="margin-left:12px">${yen(x.total)}</b></div>`).join('')
+      return card(`찬조 내역`, dn.length ? dn.map(x => `<div class="it" style="padding:9px 0;align-items:flex-start"><div class="grow"><b>${esc(x.who)}</b><div class="sub" style="margin:2px 0 0">${x.items.map(i => esc(i.title.replace(' · ' + x.who, '')) + ' ' + yen(i.amount)).join(' · ')}</div></div><b style="margin-left:12px">${yen(x.total)}</b></div>`).join('')
             + `<div style="display:flex;justify-content:space-between;padding-top:10px;border-top:1px solid var(--line);font-weight:800"><span>찬조 합계 (${dn.length}명)</span><span>${yen(dtot)}</span></div>` : '<div class="sub">올해 찬조가 없어요</div>')
         + card(`회원 현황`, `${sec('현재 회원', ro.active + '명' + (ro.guests ? ` (게스트 ${ro.guests})` : ''), (ro.staff || []).map(x => `${esc(x.role)} ${esc(x.name)}`).join(' · ') || '')}
             ${sec('신입', (ro.joined || []).length + '명', (ro.joined || []).length ? ro.joined.map(x => `${esc(x.name)} <span class="sub" style="display:inline;margin:0">${+String(x.on).slice(5, 7)}월</span>`).join(', ') : names([]))}
@@ -1254,17 +1358,20 @@ async function reportPage(){
         + card(`회비 현황`, `${sec('연납 (완납)', (du.yearly || []).length + '명', names(du.yearly))}${sec('월납', (du.monthly || []).length + '명', names(du.monthly))}${sec('면제', (du.exempt || []).length + '명', names(du.exempt))}
             <div style="display:flex;justify-content:space-between;padding-top:10px;border-top:1px solid var(--line);font-weight:800"><span>회비 수입</span><span>${yen(((r.icats || []).find(c => c.cat == '회비') || {}).amt || 0)}</span></div>`);
     })()}
-    ${card('항목별 지출', r.cats.map(c => `<div class="it"><div class="grow">${esc(c.cat)}<div style="height:6px;background:var(--soft);border-radius:99px;margin-top:6px"><div style="height:100%;width:${r.spend ? Math.round(c.amt*100/r.spend) : 0}%;background:var(--red);border-radius:99px"></div></div></div><span class="amt">${yen(c.amt)}</span></div>`).join('') || empty('이 기간 지출이 없습니다'))}
     ${!RM ? card(`${r.year}년 월별`, `<table style="width:100%;border-collapse:collapse;font-size:13px"><tr style="color:#636E7B"><td>월</td><td style="text-align:right">수입</td><td style="text-align:right">지출</td><td style="width:38%"></td></tr>
       ${r.months.map(m => `<tr onclick="RM=${m.m};reportPage()" style="cursor:pointer;border-top:1px solid var(--line)"><td style="padding:7px 0">${m.m}월</td>
         <td style="text-align:right;color:var(--green)">${m.in ? yen(m.in) : '-'}</td><td style="text-align:right">${m.out ? yen(m.out) : '-'}</td>
         <td><div style="height:8px;margin-left:10px;background:var(--soft);border-radius:99px"><div style="height:100%;width:${Math.round(m.out*100/maxM)}%;background:var(--ink);border-radius:99px"></div></div></td></tr>`).join('')}</table>
       <div class="hint" style="margin-top:8px">월을 누르면 그 달 내역을 볼 수 있습니다.</div>`) : ''}
-    ${card(`${per} 내역 (${r.list.length}건)`, r.list.map(p => `<a class="it" href="#/pay/${p.id}"><div class="grow">${p.type=='수입'?'':''}${esc(p.title)}<div class="sub">${esc(p.category)} · ${fdt(p.t)}</div></div><span class="amt" style="color:${p.type=='수입'?'var(--green)':'inherit'}">${p.type=='수입'?'+':'-'}${yen(p.amount)}</span></a>`).join('') || empty('내역이 없습니다'))}
+    ${RM ? `<button class="btn b-ghost" id="rxm">📒 ${RM}월 지출입 엑셀 (기존 양식)</button>` : ''}
     ${RM ? '' : `<button class="btn" id="rx">📒 ${r.year}년 엑셀 장부 내려받기 (기존 양식)</button><div class="hint" style="margin:6px 2px 0">연간결산 · 회비 · 1~12월 지출입 시트가 기존 지출입내역서 모양으로 들어가요.</div>`}
     <button class="btn b-ghost" id="rc">이 기간 내역 엑셀(CSV) 내려받기</button>
-    <button class="btn" onclick="share(window._sh)">결산 요약 복사 (위챗에 공유)</button>
+    ${RM ? '' : '<button class="btn" onclick="share(window._sh)">결산 요약 복사 (위챗에 공유)</button>'}
     <div class="hint" style="margin-top:10px">지급완료된 건만, 지급한 날짜 기준으로 계산합니다. 전기 이월 = 이 기간 이전까지의 잔액.</div>`);
+  if(RM) monthClose(r, end);
+  if($('#rxm')) $('#rxm').onclick = async e => { e.target.disabled = true;
+    try { const L = await ledgerData(r.year); saveBin(`WXFC_${r.year}년${String(RM).padStart(2, '0')}월_지출입.xlsx`, ledgerMonthXlsx(L, RM), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); toast('엑셀을 만들었어요') }
+    catch(_){ toast('엑셀을 만들지 못했어요') } finally { e.target.disabled = false } };
   window._sh = `📊 ${per} 결산\n전기 이월 ${yen(r.carry)}\n수입 ${yen(r.income)} / 지출 ${yen(r.spend)}\n기말 잔액 ${yen(end)}` + (r.cats.length ? '\n' + r.cats.map(c => `· ${c.cat} ${yen(c.amt)}`).join('\n') : '');
   if(!RM && r.roster){ const ro = r.roster, du = r.duesum || {}, dn = r.donors || [];
     window._sh += `\n\n👥 회원 ${ro.active}명 · 신입 ${(ro.joined || []).length}명${(ro.joined || []).length ? ' (' + ro.joined.map(x => x.name).join(', ') + ')' : ''} · 탈퇴 ${(ro.left || []).length}명${(ro.left || []).length ? ' (' + ro.left.map(x => x.name).join(', ') + ')' : ''}`
@@ -1274,8 +1381,7 @@ async function reportPage(){
   if($('#rx')) $('#rx').onclick = async e => {
     e.target.disabled = true;
     try {
-      if(!window.ledgerXlsx) await new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'ledger.js?v=' + APPVER; sc.onload = ok; sc.onerror = no; document.head.appendChild(sc) });
-      const L = await rpc('ledger', { p_token: TOKEN || '', p_year: r.year }); if(L && L.err){ toast(L.err); return }
+      const L = await ledgerData(r.year);
       saveBin(`WXFC_${r.year}년_지출입내역서.xlsx`, ledgerXlsx(L, r), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'); toast('엑셀 장부를 만들었어요');
     } catch(_){ toast('엑셀을 만들지 못했어요. 잠시 후 다시 시도하세요') } finally { e.target.disabled = false }
   };
@@ -2057,7 +2163,7 @@ async function firstLogin(){
     toast(r.taken_by ? `저장했어요 · 등번호 ${no}번은 ${r.taken_by}님도 쓰고 있어요` : '저장했어요. 다음부터 새 비밀번호로 로그인하세요') } catch(_){}
 }
 const ROUTES = [
-  [/^#?\/?$/, home, 'home'], [/^#\/pays$/, pays, 'pay'], [/^#\/report$/, reportPage, 'pay'], [/^#\/dues$/, duesPage, 'pay'], [/^#\/pay\/new\/(in|out)$/, payNew, 'pay'], [/^#\/pay\/(\d+)$/, payDetail, 'pay'],
+  [/^#?\/?$/, home, 'home'], [/^#\/pays$/, pays, 'pay'], [/^#\/report$/, reportPage, 'pay'], [/^#\/report\/(\d{4})-(\d{1,2})$/, (y, m) => { RY = +y; RM = +m; return reportPage() }, 'pay'], [/^#\/dues$/, duesPage, 'pay'], [/^#\/pay\/new\/(in|out)$/, payNew, 'pay'], [/^#\/pay\/(\d+)$/, payDetail, 'pay'],
   [/^#\/meets$/, meets, 'meet'], [/^#\/meet\/new$/, meetNew, 'meet'], [/^#\/meet\/(\d+)$/, meetDetail, 'meet'],
   [/^#\/vote\/(\d+)$/, votePage, 'meet'],
   [/^#\/matches$/, matchesPage, 'match'], [/^#\/attend-rank$/, attendRank, 'match'], [/^#\/opps$/, oppsPage, 'match'], [/^#\/ops$/, () => { OPS_EDIT = false; return opsPage() }, 'home'], [/^#\/opp\/(\d+)$/, oppPage, 'match'], [/^#\/videos$/, videosPage, 'match'], [/^#\/video\/(\d+)$/, videoPage, 'match'], [/^#\/match\/new$/, () => matchForm(), 'match'],

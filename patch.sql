@@ -1,4 +1,4 @@
--- 패치: 탈퇴 예정자(미납 3개월) + 총무 업무·용품 + 신입 지급품 알림 + 아이폰(웹) 폰 알림 + 엑셀 장부 + 카풀 — 여러 번 실행해도 안전
+-- 패치: 월말 결산 알림 + 탈퇴 예정자(미납 3개월) + 총무 업무·용품 + 신입 지급품 알림 + 아이폰(웹) 폰 알림 + 엑셀 장부 + 카풀 — 여러 번 실행해도 안전
 set search_path=public, extensions;
 -- ───── 총무 업무: 용품 현황 · 구매처 · 업무 안내 · 신입 지급품 (가입 승인 시 총무에게 알림) ─────
 alter table members add column if not exists kit_at timestamptz;
@@ -279,6 +279,11 @@ begin
  where k='club' and coalesce(v->>'daily_on','') <> t::text returning coalesce((v->>'auto_demote')::boolean,false), coalesce((v->>'guest_fee')::numeric,50) into auto, fee;
  if not found then return; end if;
  off := _ids(array['회장','부회장','총무']);
+ -- 매달 말일: 총무(없으면 회장)에게 월말 결산 안내
+ if t = (date_trunc('month', t) + interval '1 month - 1 day')::date then
+ perform _notify(coalesce(nullif(_ids(array['총무']), '{}'), _ids(array['회장'])), '📊 오늘은 월말 결산일',
+ _mlab(cm)||' 결산을 확인해 운영진방에 먼저 올리고, 이상 없으면 전체 공지로 올려 주세요', '#/report/'||cm);
+ end if;
  for m in select * from members where approved and left_at is null and role <> '게스트' and not coalesce(dev,false) order by id loop
  u := _unpaid(m.id);
  if cardinality(u) = 0 then

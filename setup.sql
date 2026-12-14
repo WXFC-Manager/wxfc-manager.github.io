@@ -239,6 +239,11 @@ begin
  where k='club' and coalesce(v->>'daily_on','') <> t::text returning coalesce((v->>'auto_demote')::boolean,false), coalesce((v->>'guest_fee')::numeric,50) into auto, fee;
  if not found then return; end if;
  off := _ids(array['회장','부회장','총무']);
+ -- 매달 말일: 총무(없으면 회장)에게 월말 결산 안내
+ if t = (date_trunc('month', t) + interval '1 month - 1 day')::date then
+ perform _notify(coalesce(nullif(_ids(array['총무']), '{}'), _ids(array['회장'])), '📊 오늘은 월말 결산일',
+ _mlab(cm)||' 결산을 확인해 운영진방에 먼저 올리고, 이상 없으면 전체 공지로 올려 주세요', '#/report/'||cm);
+ end if;
  for m in select * from members where approved and left_at is null and role <> '게스트' and not coalesce(dev,false) order by id loop
  u := _unpaid(m.id);
  if cardinality(u) = 0 then

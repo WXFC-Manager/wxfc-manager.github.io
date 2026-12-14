@@ -1,4 +1,4 @@
--- WXFC 설치 3/3: setup.sql → setup2.sql 다음에 실행 (결산 결재 · 게스트 링크 · 연말 시상 · 추천인 · 抖音 쇼츠)
+-- WXFC 설치 3/3: setup.sql → setup2.sql 다음에 실행 (결산 결재 · 게스트 링크 · 연말 시상 · 추천인)
 -- 결산 발행 결재: 총무(또는 회장)가 월말·연말 결산 발행을 요청 → 감사 확인 + 회장 승인 → 전체 공지로 자동 발행
 -- 감사는 회장이 결산 화면에서 지정 (직책과 별개 · 1명). 감사가 없으면 회장 승인만으로 발행
 alter table members add column if not exists auditor boolean default false;
@@ -336,39 +336,4 @@ begin
   from members m join members r on r.id=m.referrer_id),'[]'::jsonb), 'can', me.role in ('회장','총무') or coalesce(me.dev,false));
 end $$;
 grant execute on function refs(text,text,jsonb) to anon, authenticated;
--- 抖音 쇼츠 링크 모음: 영상 관리 권한자·운영진이 抖音 공유 링크를 붙여 넣으면 목록에 쌓이고 전체 알림 (누르면 抖音으로 열림)
-create table if not exists shorts(
- id bigint generated always as identity primary key, url text not null, title text, match_id bigint references matches(id) on delete set null,
- by_name text, created_at timestamptz default now());
-alter table shorts enable row level security;
-
-create or replace function shorts(p_token text, p_action text, p_d jsonb default '{}')
-returns jsonb language plpgsql security definer set search_path=public, extensions as $$
-declare me members; can boolean; u text; t text; s shorts;
-begin
- select x.* into me from sessions ss join members x on x.id = ss.member_id
-  where ss.token::text = p_token and x.approved and ss.created_at > now() - interval '180 days';
- if me.id is null then return jsonb_build_object('err','다시 로그인해 주세요','auth',true); end if;
- can := me.role in ('회장','부회장','총무','감독','코치') or coalesce(me.dev,false) or coalesce(me.video_admin,false);
- if p_action = 'list' then
-  return jsonb_build_object('can', can, 'list', coalesce((select jsonb_agg(x) from (select sh.id, sh.url, sh.title, sh.match_id, sh.by_name, sh.created_at,
-    m.title match_title, m.opponent, m.starts_at from shorts sh left join matches m on m.id=sh.match_id
-    where nullif(p_d->>'match','') is null or sh.match_id=(p_d->>'match')::bigint
-    order by sh.created_at desc limit least(coalesce(nullif(p_d->>'limit','')::int,20),50)) x),'[]'::jsonb),
-   'matches', case when can then coalesce((select jsonb_agg(jsonb_build_object('id',id,'title',title,'starts_at',starts_at,'opponent',opponent) order by starts_at desc)
-     from (select * from matches where starts_at < now() + interval '1 day' and starts_at > now() - interval '60 days' and not coalesce(canceled,false) order by starts_at desc limit 12) mm),'[]'::jsonb) end);
- end if;
- if not can then return _err('운영진·영상 관리 권한자만 할 수 있습니다'); end if;
- if p_action = 'add' then
-  u := substring(coalesce(p_d->>'url','') from 'https?://(?:v\.douyin\.com|(?:www\.)?douyin\.com|www\.iesdouyin\.com)/[A-Za-z0-9_\-/?=&.%]+');
-  if u is null then return _err('抖音 공유 링크를 찾지 못했어요 (分享 → 复制链接 으로 복사해 주세요)'); end if;
-  t := left(nullif(trim(coalesce(p_d->>'title','')),''),60);
-  insert into shorts(url,title,match_id,by_name) values(u, t, nullif(p_d->>'match','')::bigint, me.name) returning * into s;
-  perform _notify(_ids(null), '🎬 새 쇼츠가 올라왔어요', coalesce(t, '경기 하이라이트')||coalesce(' · '||(select title from matches where id=s.match_id),''), '#/videos');
-  return jsonb_build_object('ok',true);
- end if;
- if p_action = 'del' then delete from shorts where id=(p_d->>'id')::bigint; return jsonb_build_object('ok',true); end if;
- return _err('알 수 없는 요청');
-end $$;
-grant execute on function shorts(text,text,jsonb) to anon, authenticated;
 select '3/3 설치 완료' as result;

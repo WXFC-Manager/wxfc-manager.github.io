@@ -246,7 +246,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WXFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612141413';
+const APPVER = '202612141415';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -1133,26 +1133,6 @@ async function mvpBox(mid){
       <div class="hint" style="margin-top:6px">${r.mine ? '마감 전까지 바꿀 수 있어요' : '이 경기에서 가장 잘한 사람을 골라 주세요'} · 연말 '올해의 MVP'에 반영돼요</div>` : '<div class="sub" style="margin:0">이 경기 참석자만 투표할 수 있어요</div>'}`);
 }
 async function mvpVote(mid, t){ try { await awApi('mvpVote', { id: mid, target: t }); toast('투표했어요') } catch(_){} mvpBox(mid) }
-// ───── 抖音 쇼츠 링크 모음 ─────
-const shRow = (x, can) => `<div class="it"><a class="grow" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer" style="display:flex;gap:12px;align-items:center;color:inherit">
-    <span style="width:44px;height:56px;border-radius:10px;background:#191F28;color:#fff;display:flex;align-items:center;justify-content:center;font-size:20px;flex:none">▶</span>
-    <span class="grow"><b>${esc(x.title || '경기 하이라이트')}</b><span class="sub" style="display:block;margin:2px 0 0">${x.match_title ? esc(x.match_title) + (x.opponent ? ' vs ' + esc(x.opponent) : '') + ' · ' : ''}${fdt(x.created_at).slice(0, 10)} · 抖音에서 보기</span></span></a>
-    ${can ? `<button class="btn b-ghost sm" style="width:auto;margin:0" onclick="shortDel(${x.id})">삭제</button>` : ''}</div>`;
-async function shortsBox(sel, match){
-  const r = await rpc('shorts', { p_token: TOKEN, p_action: 'list', p_d: match ? { match, limit: 10 } : { limit: 8 } }).catch(() => null), b = $(sel); if(!b || !r || r.err) return;
-  if(match){ if(r.list.length) b.innerHTML = card('🎬 이 경기 쇼츠', r.list.map(x => shRow(x, false)).join('')); return }
-  b.innerHTML = card('🎬 쇼츠 (抖音)', (r.list.map(x => shRow(x, r.can)).join('') || '<div class="sub">아직 올라온 쇼츠가 없어요</div>')
-    + (r.can ? `<details style="margin-top:10px"><summary class="link" style="cursor:pointer">+ 抖音 쇼츠 링크 추가</summary>
-      <textarea id="shu" rows="3" placeholder="抖音 앱에서 分享 → 复制链接 한 내용을 그대로 붙여 넣으세요" style="margin-top:8px"></textarea>
-      <input id="sht" maxlength="60" placeholder="제목 (예: 김재원 결승골)">
-      <select id="shm"><option value="">경기 연결 안 함</option>${(r.matches || []).map(m => `<option value="${m.id}">${fdt(m.starts_at).slice(5, 10)} ${esc(m.title || '')}${m.opponent ? ' vs ' + esc(m.opponent) : ''}</option>`).join('')}</select>
-      <button class="btn" id="shs">추가하고 회원들에게 알리기</button>
-      <div class="hint" style="margin-top:6px">회원이 누르면 抖音 앱(없으면 抖音 웹)에서 열려요. 영상은 抖音에서 공개로 올려 주세요.</div></details>` : ''));
-  if($('#shu')){ $('#shu').oninput = () => { const t = $('#shu').value, m = t.match(/】\s*([^\n]*?)\s*https?:\/\//); if(m && !$('#sht').value) $('#sht').value = m[1].replace(/#\S+/g, '').trim().slice(0, 60) };
-    $('#shs').onclick = async () => { const r2 = await rpc('shorts', { p_token: TOKEN, p_action: 'add', p_d: { url: $('#shu').value, title: $('#sht').value, match: $('#shm').value } }).catch(() => null);
-      if(!r2 || r2.err) return toast((r2 && r2.err) || '추가하지 못했어요'); toast('추가했어요 · 회원들에게 알림을 보냈어요'); shortsBox(sel) } }
-}
-async function shortDel(id){ if(!await ask('이 쇼츠 링크를 지울까요?', { ok: '삭제', danger: true })) return; await rpc('shorts', { p_token: TOKEN, p_action: 'del', p_d: { id } }).catch(() => null); shortsBox('#shbox') }
 // ───── 결산 발행 결재 (요청 → 감사 확인 → 회장 승인 → 전체 공지) ─────
 async function settleApi(action, d = {}){ const r = await rpc('settle', { p_token: TOKEN || '', p_action: action, p_d: d }); if(r && r.err){ toast(r.err); throw new Error(r.err) } return r }
 async function pubBox(period, title, body){
@@ -1828,14 +1808,12 @@ async function videosPage(){
   const PER = 10, vr = await api('videos', { limit: PER, offset: VPG * PER }), pages = Math.max(1, Math.ceil((vr.total || 0) / PER));
   if(VPG >= pages && VPG){ VPG = pages - 1; return videosPage() }
   V(`<div class="hero"><div class="ht" style="font-size:22px">경기 영상</div><div class="hs">총 ${vr.total || 0}개 · 마지막 가져오기 ${vr.last ? fdt(vr.last) : '-'}</div></div>
-    <div id="shbox"></div>
     <div class="card">${vr.list.map(vidRow).join('') || '<div class="sub">아직 영상이 없습니다</div>'}
       ${pages > 1 ? `<div style="display:flex;align-items:center;justify-content:space-between;margin-top:10px">
         <button class="btn b-ghost sm" onclick="VPG--;videosPage()" ${VPG ? '' : 'disabled'}>‹ 이전</button><span class="sub" style="margin:0">${VPG + 1} / ${pages}</span>
         <button class="btn b-ghost sm" onclick="VPG++;videosPage()" ${VPG < pages - 1 ? '' : 'disabled'}>다음 ›</button></div>` : ''}</div>
     ${vAdmin() ? card('영상 가져오기', `${vr.requested ? '<div class="sub" style="margin:0 0 8px"><b style="color:#8A6D00">가져오기 요청됨 (' + fdt(vr.requested) + ')</b></div>' : ''}
       <button class="btn b-ghost" id="sreq">새 영상 가져오기</button><div class="hint" style="margin-top:6px">누르면 10~20분 안에 XbotGo에서 새 영상을 가져옵니다. (평소에는 8시간마다 자동)</div>`) : ''}`);
-  shortsBox('#shbox');
 }
 async function matchForm(id){
   if(!isStaff()) { toast('운영진만 경기를 등록할 수 있습니다'); return location.replace('#/matches') }
@@ -1929,7 +1907,7 @@ async function matchDetail(id){
         <div class="grow" style="font-size:14px;line-height:1.5"><b>${esc(m.venue || '')}</b>${m.address ? `<br><span style="color:#4E5968">${esc(m.address)}</span>` : ''}</div>
         <button class="btn b-ghost sm" style="width:auto;margin:0;white-space:nowrap;background:#fff" onclick="copyText(${esc(JSON.stringify(placeText(m)))})">주소 복사</button></div>` : ''}
       ${m.memo ? `<div class="txt" style="margin-top:12px;background:var(--soft);border-radius:10px;padding:10px 12px">${esc(m.memo)}</div>` : ''}</div>
-    <div id="mwx"></div><div id="mvpbox"></div><div id="mshorts"></div>
+    <div id="mwx"></div><div id="mvpbox"></div>
     ${r.opp ? `<div class="card"><div class="ct"><span>상대팀 공략</span><span class="sub" style="margin:0">${r.opp.games ? `지난 대결 ${r.opp.games}번` : '첫 대결'}</span></div>
       ${r.opp.memo ? `<div class="omemo">${esc(r.opp.memo.length > 140 ? r.opp.memo.slice(0, 140) + '…' : r.opp.memo)}</div><div class="hint" style="margin-top:6px">${esc(r.opp.memo_by || '')} · ${fdt(r.opp.memo_at)}</div>` : '<div class="sub">아직 공략 메모가 없어요</div>'}
       ${r.opp.last ? `<div class="hint" style="margin-top:8px">지난 BAD: “${esc(r.opp.last.body.length > 40 ? r.opp.last.body.slice(0, 40) + '…' : r.opp.last.body)}”${r.opp.notes > 1 ? ` 외 ${r.opp.notes - 1}개` : ''}</div>` : ''}
@@ -1971,7 +1949,7 @@ async function matchDetail(id){
   window._sh = ATTEND ? `출책해 주세요: ${head}\n${m.venue || ''} · ${m.format}\n마감 ${mdhm(dl)} · 현재 참석 ${yes.length}${gy ? '+' + gy : ''}명` : `경기 일정: ${head}\n${m.venue || ''} · ${m.format}`;
   if($('#glink')) $('#glink').onclick = () => guestLinkCopy(m.id, `⚽ ${head}\n${m.venue || ''}${m.format ? ' · ' + m.format : ''}`);
   if(!m.canceled && !past) wxFill('#mwx', m.starts_at, true);
-  if(!m.canceled && new Date(m.starts_at) < new Date()){ mvpBox(m.id); shortsBox('#mshorts', m.id) }
+  if(!m.canceled && new Date(m.starts_at) < new Date()) mvpBox(m.id);
   if($('#jl2')) $('#jl2').onclick = () => { let i = 0; copyText(`#接龙\n${head}\n${m.venue || ''}\n\n` + yes.map(a => [`${++i}. ${a.name}`, ...(a.guests || []).map(g => `${++i}. ${g} (게스트·${a.name})`)].join('\n')).join('\n') + LG.map(g => `\n${++i}. ${g.name} (게스트·링크 신청)`).join('') + `\n\n참석 ${yes.length}명${gy ? ' + 게스트 ' + gy + '명' : ''}`) };
   if($('#rmd')) $('#rmd').onclick = async () => { const x = await api('rsvpRemind', { id:m.id }); toast(`${x.n}명에게 알림을 보냈어요`) };
   if($('#gadd')) $('#gadd').onsubmit = async e => { e.preventDefault(); const n = $('#gnm').value.trim(); if(!n) return toast('게스트 이름을 넣으세요');

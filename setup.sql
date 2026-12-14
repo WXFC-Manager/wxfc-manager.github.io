@@ -226,43 +226,51 @@ revoke all on function _unpaid(bigint) from public, anon, authenticated;
 
 create or replace function _mlab(ym text) returns text language sql immutable as $$ select split_part(ym,'-',2)::int||'월' $$;
 
--- 하루 한 번(오전 9시 이후 첫 접속 때): 미납 알림(항상) · [자동 강등 켜짐일 때] 박탈 1주일 전 경고 · 3개월 미납 일반 회원 게스트 전환
+-- 하루 한 번(오전 9시 이후 첫 접속 때): 미납 알림(항상) · [자동 관리 켜짐일 때] 1주일 전 경고 · 3개월 미납 일반 회원은 '탈퇴 예정자'로 변경
+-- 탈퇴 예정자: 직책·권한은 그대로, 경기 참석 시 1회 참석비(기본 50) · 미납 회비를 모두 내면 자동으로 해제
+alter table members add column if not exists leaving_at date;
 create or replace function _dues_daily() returns void language plpgsql security definer set search_path=public as $$
 declare t date := (now() at time zone 'Asia/Shanghai')::date; cm text := to_char(t,'YYYY-MM'); d int := extract(day from t)::int;
- m members; u text[]; risk text[] := '{}'; lst text; off bigint[]; auto boolean;
+ m members; u text[]; risk text[] := '{}'; lst text; off bigint[]; auto boolean; fee numeric;
 begin
  if extract(hour from now() at time zone 'Asia/Shanghai') < 9 then return; end if;
  insert into config values('club', '{"guest_fee":50,"auto_demote":false}') on conflict do nothing;
  update config set v = v || jsonb_build_object('daily_on', t::text)
- where k='club' and coalesce(v->>'daily_on','') <> t::text returning coalesce((v->>'auto_demote')::boolean,false) into auto;
+ where k='club' and coalesce(v->>'daily_on','') <> t::text returning coalesce((v->>'auto_demote')::boolean,false), coalesce((v->>'guest_fee')::numeric,50) into auto, fee;
  if not found then return; end if;
  off := _ids(array['회장','부회장','총무']);
- for m in select * from members where approved and role <> '게스트' order by id loop
+ for m in select * from members where approved and left_at is null and role <> '게스트' and not coalesce(dev,false) order by id loop
  u := _unpaid(m.id);
- if cardinality(u) = 0 then continue; end if;
+ if cardinality(u) = 0 then
+ if m.leaving_at is not null then
+ update members set leaving_at = null where id = m.id;
+ perform _notify(array[m.id], '회원 복귀', '미납 회비를 모두 내서 탈퇴 예정이 해제되었습니다', '#/me/dues');
+ perform _notify(off, '탈퇴 예정 해제', m.name||' · 미납 회비 완납', '#/dues');
+ end if;
+ continue;
+ end if;
  lst := (select string_agg(_mlab(x), ', ') from unnest(u) x);
- if auto and m.role = '회원' and cardinality(u) >= 3 then
- update members set role='게스트' where id=m.id;
- insert into dues_pause(member_id, from_ym, to_ym, reason, by_name, guest)
- values(m.id, to_char(t + interval '1 month','YYYY-MM'), '9999-12', '게스트 (회비 미납 3개월)', '자동', true);
- insert into notices(title, body, by_name) values(m.name||' 회원 회원자격 박탈 안내',
- m.name||' 회원 미납 3개월 경과로 인한 회원자격 박탈'||E'\n(미납: '||lst||')'||E'\n\n회칙 제7조에 따라 회원 자격 복권은 집행부 회의를 통해 결정됩니다.', '자동');
- perform _notify(array[m.id], '회원 자격 박탈', '회비 미납 3개월('||lst||')로 게스트로 전환되었습니다. 복권은 집행부 회의로 결정됩니다', '#/me/dues');
- perform _notify(off, '회원 게스트 전환', m.name||' · 회비 미납 3개월('||lst||')', '#/dues');
+ if auto and m.role = '회원' and cardinality(u) >= 3 and m.leaving_at is null then
+ update members set leaving_at = t where id=m.id;
+ insert into notices(title, body, by_name) values(m.name||' 회원 탈퇴 예정자 변경 안내',
+ m.name||' 회원 회비 미납 3개월 경과로 탈퇴 예정자로 변경되었습니다.'||E'\n(미납: '||lst||')'||E'\n\n· 탈퇴 예정 기간에 경기에 참석하면 1회 '||trim(to_char(fee,'FM999990.##'))||'위안을 내야 합니다.'||E'\n· 미납 회비를 모두 내면 회원으로 돌아갑니다.', '자동');
+ perform _notify(array[m.id], '탈퇴 예정자로 변경', '회비 미납 '||cardinality(u)||'개월('||lst||')로 탈퇴 예정자가 되었습니다. 경기 참석 시 1회 '||trim(to_char(fee,'FM999990.##'))||'위안 · 미납 회비를 내면 회원으로 돌아갑니다', '#/me/dues');
+ perform _notify(off, '탈퇴 예정자 변경', m.name||' · 회비 미납 '||cardinality(u)||'개월('||lst||')', '#/dues');
  continue;
  end if;
  perform _notify(array[m.id], '회비 미납 안내', '미납 '||cardinality(u)||'개월 ('||lst||')'||
- case when m.role='회원' then ' · 3개월 미납 시 회원 자격이 박탈됩니다' else '' end, '#/me/dues');
- if auto and m.role = '회원' and cardinality(u) = 2 and d <= 7 and _due(m.id, cm) = '미납' then
+ case when m.leaving_at is not null then ' · 탈퇴 예정 중 (경기 참석 시 1회 '||trim(to_char(fee,'FM999990.##'))||'위안)'
+ when m.role='회원' then ' · 3개월 미납 시 탈퇴 예정자로 변경됩니다' else '' end, '#/me/dues');
+ if auto and m.role = '회원' and m.leaving_at is null and cardinality(u) = 2 and d <= 7 and _due(m.id, cm) = '미납' then
  insert into dues_alerts(member_id, ym, kind) values(m.id, cm, 'warn') on conflict do nothing;
  if found then
- perform _notify(array[m.id], '회원 자격 박탈 예정 (1주일 전)', _mlab(cm)||' 회비를 '||_mlab(cm)||' 7일까지 내지 않으면 '||_mlab(cm)||' 8일에 회원 자격이 박탈됩니다', '#/me/dues');
+ perform _notify(array[m.id], '탈퇴 예정자 변경 예정 (1주일 전)', _mlab(cm)||' 회비를 '||_mlab(cm)||' 7일까지 내지 않으면 '||_mlab(cm)||' 8일에 탈퇴 예정자로 바뀝니다 (경기 참석 시 1회 '||trim(to_char(fee,'FM999990.##'))||'위안)', '#/me/dues');
  risk := risk || m.name;
  end if;
  end if;
  end loop;
  if cardinality(risk) > 0 then
- perform _notify(off, '강등 위험 회원', array_to_string(risk, ', ')||' · '||_mlab(cm)||' 7일까지 미납 시 게스트 전환', '#/dues');
+ perform _notify(off, '탈퇴 예정 위험 회원', array_to_string(risk, ', ')||' · '||_mlab(cm)||' 7일까지 미납 시 탈퇴 예정자로 변경', '#/dues');
  end if;
 exception when others then null;  -- 자동 처리에 문제가 생겨도 사이트 사용은 막지 않음
 end $$;
@@ -797,4 +805,14 @@ begin
 end $$;
 grant execute on function ops(text,text,jsonb) to anon, authenticated;
 
+-- 탈퇴 예정자 명단 + 참석비 (경기 출책·조직 화면 표시용)
+create or replace function leaving(p_token text) returns jsonb
+language plpgsql security definer set search_path=public, extensions as $$
+begin
+ if not exists(select 1 from sessions s join members m on m.id = s.member_id where s.token::text = p_token and m.approved and s.created_at > now() - interval '180 days')
+ then return jsonb_build_object('err','다시 로그인해 주세요','auth',true); end if;
+ return jsonb_build_object('fee', coalesce((select (v->>'guest_fee')::numeric from config where k='club'),50),
+ 'list', coalesce((select jsonb_agg(jsonb_build_object('id',id,'name',name,'since',leaving_at) order by leaving_at, name) from members where leaving_at is not null and left_at is null and approved),'[]'::jsonb));
+end $$;
+grant execute on function leaving(text) to anon, authenticated;
 select '1/2 설치 완료 — 이어서 setup2.sql 실행' as result;

@@ -242,7 +242,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WXFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612130954';
+const APPVER = '202612140942';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -697,6 +697,7 @@ async function home(){
         <div class="sub">${W[new Date(nx.starts_at).getDay()]}요일 ${fdt(nx.starts_at).slice(11)} · ${esc(nx.venue || '구장 미정')}</div></div></a>`, '<a class="link" style="color:#636E7B" href="#/matches">일정 ›</a>') : ''}
     ${h.notices && h.notices.length ? card('공지', h.notices.map(nRow).join(''), `<a class="link" style="color:#636E7B" href="#/notices">전체 ›</a>`) : ''}
     ${h.polls.length ? card('투표', h.polls.map(v => `<a class="it" href="#/vote/${v.id}"><div class="grow"><div style="font-weight:700">${esc(v.title)}</div>${v.deadline ? `<div class="sub">${mdhm(v.deadline)}까지</div>` : ''}</div>${v.voted ? '<span class="pill ok">✓ 투표함</span>' : '<span class="pill">투표하기</span>'}</a>`).join('')) : ''}
+    ${ME.leaving_at ? `<a class="card" href="#/me/dues" style="display:flex;align-items:center;gap:12px;background:#FFF4CC"><span class="grow"><b>탈퇴 예정 상태예요</b><div class="sub" style="margin:2px 0 0;color:#5C4700">회비 미납 3개월 · 경기 참석 시 1회 참석비 · 미납 회비를 내면 회원으로 돌아가요</div></span><span class="link">›</span></a>` : ''}
     ${PUSH_OK && IOS && STANDALONE && Notification.permission == 'default' ? `<a class="card" href="#/me/noti" style="display:flex;align-items:center;gap:12px;background:#EAF2FF"><span class="grow"><b>🔔 아이폰 폰 알림 켜기</b><div class="sub" style="margin:2px 0 0;color:#23406B">앱을 닫아도 출책·공지 알림을 받아요</div></span><span class="link">›</span></a>` : ''}
     <div class="qgrid">${Q.map(([i, t, u]) => `<a class="q" href="${u}"><b>${ico(i)}</b>${t}</a>`).join('')}</div>
     <div class="card" style="display:flex;align-items:center;gap:12px"><div class="grow"><div class="sub" style="font-size:15px;margin:0">축구회 잔액</div>
@@ -886,7 +887,7 @@ let DYM = null;
 const DL = { 연납:'연납', 면제대상:'면제 대상', 일시중단:'일시중단' }, DT = { 납부:'t-done', 연납:'t-done', 면제:'t-ok', 면제대상:'t-ok', 일시중단:'t-wait', 미납:'t-no' };
 const ymL = s => s ? s.replace('-', '.') : '';
 async function duesActive(on){
-  if(!await ask(on ? '회비 관리를 시작할까요?' : '회비 관리를 중지할까요?', { msg: on ? '이번 달부터 회비를 내지 않은 회원은 미납으로 표시되고, 매일 미납 알림이 갑니다. (자동 강등은 아래 \'회비 미납 자동 관리\'가 켜져 있을 때만)' : '미납 표시·미납 알림·자동 강등이 모두 멈춥니다. 이미 넣은 회비 기록은 그대로 남아요.', ok: on ? '시작' : '중지', danger: !on })) return;
+  if(!await ask(on ? '회비 관리를 시작할까요?' : '회비 관리를 중지할까요?', { msg: on ? '이번 달부터 회비를 내지 않은 회원은 미납으로 표시되고, 매일 미납 알림이 갑니다. (탈퇴 예정 변경은 아래 \'회비 미납 자동 관리\'가 켜져 있을 때만)' : '미납 표시·미납 알림·자동 강등이 모두 멈춥니다. 이미 넣은 회비 기록은 그대로 남아요.', ok: on ? '시작' : '중지', danger: !on })) return;
   await api('duesActive', { on }); toast(on ? '회비 관리를 시작했어요' : '회비 관리를 중지했어요'); duesPage() }
 async function duesMore(id){
   const r = await api('dues', { ym: DYM }), x = r.list.find(v => v.id == id); if(!x) return;
@@ -921,13 +922,13 @@ async function duesPage(){
   const label = (typeof LANG != 'undefined' && LANG == 'zh') ? `${y}年 ${m}月` : `${y}년 ${m}월`;
   const active = !!r.start_ym, [sy, sm] = (r.start_ym || '0-0').split('-').map(Number);
   const club = r.club || {}, risk = r.risk || [], on = !!club.auto_demote, ml = a => a.map(x => +x.slice(5) + '월').join(', ');
-  const autoCard = r.risk ? card('회비 미납 자동 관리', `<div class="it" style="padding:4px 0 10px"><div class="grow"><b>${on ? '켜짐' : '꺼짐'}</b><div class="sub">${on ? '매일 오전 9시 5분 자동 처리' : '켜면 경고·게스트 전환이 시작됩니다'}</div></div>
+  const autoCard = r.risk ? card('회비 미납 자동 관리', `<div class="it" style="padding:4px 0 10px"><div class="grow"><b>${on ? '켜짐' : '꺼짐'}</b><div class="sub">${on ? '매일 오전 9시 5분 자동 처리' : '켜면 경고·탈퇴 예정자 변경이 시작됩니다'}</div></div>
       ${isAdm() ? `<button class="btn sm ${on ? 'b-ghost' : 'b-green'}" style="width:auto;margin:0" onclick="autoDemote(${!on}, ${risk.filter(x => x.months.length >= 3).length})">${on ? '끄기' : '켜기'}</button>` : ''}</div>
-      <div class="hint">매달 8일부터 그 달 회비를 미납으로 봅니다 (회칙: 첫째 주 운동 전 납부).<br>· 미납 회원에게 매일 알림 (켜고 끄는 것과 상관없이 항상)<br>· 미납 2개월 회원: 강등 1주일 전 본인 경고 + 회장·부회장·총무 알림<br>· 미납 3개월 일반 회원: 게스트로 전환 + 공지 자동 등록 (임원은 제외)<br>· 복권은 회칙 제7조에 따라 집행부 회의 후 회장이 회원 관리에서 변경</div>
-      <div style="font-weight:800;margin:14px 0 4px">강등 위험 회원</div>
+      <div class="hint">매달 8일부터 그 달 회비를 미납으로 봅니다 (회칙: 첫째 주 운동 전 납부).<br>· 미납 회원에게 매일 알림 (켜고 끄는 것과 상관없이 항상)<br>· 미납 2개월 회원: 변경 1주일 전 본인 경고 + 회장·부회장·총무 알림<br>· 미납 3개월 일반 회원: <b>탈퇴 예정자</b>로 변경 + 공지 자동 등록 (임원은 제외)<br>· 탈퇴 예정자는 경기 참석 시 1회 참석비(조직·회칙에서 금액 설정) · 게스트는 무료<br>· 미납 회비를 모두 내면 다음 날 자동으로 회원 복귀</div>
+      <div style="font-weight:800;margin:14px 0 4px">탈퇴 예정 위험 회원</div>
       ${risk.map(x => `<div class="it"><div class="grow">${esc(x.name)}<div class="sub">미납 ${x.months.length}개월 · ${ml(x.months)}</div></div><span class="tag ${x.months.length >= 3 ? 't-no' : 't-wait'}">${x.months.length >= 3 ? (on ? '전환 예정' : '켜면 바로 전환') : '위험'}</span></div>`).join('') || '<div class="sub">없습니다</div>'}`) : '';
   const startNote = `<div class="card" style="padding:12px 16px;${active ? '' : 'background:#EAF2FF'}"><div class="it" style="padding:0;border:0"><div class="grow"><b>회비 관리 ${active ? '진행 중' : '중지됨'}</b>
-      <div class="hint" style="margin-top:4px;${active ? '' : 'color:#23406B'}">${active ? `${sy}년 ${sm}월부터 미납 표시·미납 알림·자동 강등을 계산해요.` : '지금은 미납 표시·미납 알림·자동 강등이 없어요. 지난 장부 기록은 그대로 볼 수 있어요.'}</div></div>
+      <div class="hint" style="margin-top:4px;${active ? '' : 'color:#23406B'}">${active ? `${sy}년 ${sm}월부터 미납 표시·미납 알림·탈퇴 예정 변경을 계산해요.` : '지금은 미납 표시·미납 알림·탈퇴 예정 변경이 없어요. 지난 장부 기록은 그대로 볼 수 있어요.'}</div></div>
       ${can || isAdm() ? `<button class="btn sm ${active ? 'b-ghost' : 'b-green'}" style="width:auto;margin:0" onclick="duesActive(${!active})">${active ? '중지' : '시작'}</button>` : ''}</div></div>`;
   V(`${startNote}${myDuesHtml(md)}${autoCard}<div class="card"><div class="ct"><button class="btn b-ghost sm" onclick="dMove(-1)">‹</button><span data-nt>${label} · 전체 회원</span><button class="btn b-ghost sm" onclick="dMove(1)">›</button></div>
       <div style="display:flex;justify-content:space-between;font-size:14px"><span>납부 <b>${paid.length}</b> / ${need}명</span><span>미납 <b style="color:#B3261E">${un.length}</b>명</span><span>입금 <b>${yen(total)}</b></span></div>
@@ -957,7 +958,7 @@ async function duesPage(){
   if($('#dr')) $('#dr').onclick = async () => { if(!await ask(`미납자 ${un.length}명에게 알림을 보낼까요?`, { ok:'보내기' })) return; await api('duesRemind', { ym:DYM }); toast('알림을 보냈습니다') };
 }
 async function autoDemote(v, now3){
-  if(v && !await ask('회비 미납 자동 관리를 켤까요?', { msg: now3 ? `지금 미납 3개월 이상인 일반 회원 ${now3}명이 바로 게스트로 전환되고 공지가 올라갑니다.` : '박탈 1주일 전 경고가 가고, 3개월 미납 일반 회원은 게스트로 전환됩니다.', ok:'켜기', danger: !!now3 })) return;
+  if(v && !await ask('회비 미납 자동 관리를 켤까요?', { msg: now3 ? `지금 미납 3개월 이상인 일반 회원 ${now3}명이 다음 날 탈퇴 예정자로 바뀌고 공지가 올라갑니다.` : '변경 1주일 전 경고가 가고, 3개월 미납 일반 회원은 탈퇴 예정자로 바뀝니다 (참석 시 1회 참석비).', ok:'켜기', danger: !!now3 })) return;
   await api('clubSet', { auto_demote: v }); toast(v ? '켰습니다' : '껐습니다'); duesPage();
 }
 async function setDue(id, status, prev){
@@ -1610,7 +1611,8 @@ async function matchDetail(id){
   const d = new Date(m.starts_at), dl = m.deadline || m.starts_at, past = new Date(m.starts_at) < new Date(Date.now() - 3 * 3600e3);
   const LAB = { '참석':'갈게요', '불참':'못 가요', '미정':'아직 몰라요' };
   const myG = r.my_guests || [];
-  const rows = L => L.map(a => `<div class="it"><span style="flex:none">${avi(a.photo, 32)}</span><div class="grow">${esc(a.name)}${a.id == ME.id ? ' <span class="sub" style="margin:0;display:inline">(나)</span>' : ''}</div>${(a.guests || []).length ? `<span class="sub" style="margin:0">게스트 ${a.guests.length}</span>` : ''}
+  const LV = await leavingInfo();
+  const rows = L => L.map(a => `<div class="it"><span style="flex:none">${avi(a.photo, 32)}</span><div class="grow">${esc(a.name)}${LV.ids.has(a.id) ? ` <span class="tag t-wait" style="font-size:11px">탈퇴 예정 · ${yen(LV.fee)}</span>` : ''}${a.id == ME.id ? ' <span class="sub" style="margin:0;display:inline">(나)</span>' : ''}</div>${(a.guests || []).length ? `<span class="sub" style="margin:0">게스트 ${a.guests.length}</span>` : ''}
       ${isStaff() ? `<button class="btn b-ghost sm" style="width:auto;margin:0" onclick="rsvpFix(${m.id},${a.id},'${esc(a.name)}')">변경</button>` : ''}</div>`
     + (a.guests || []).map(g => `<div class="it" style="padding-left:24px"><span class="lu-g" style="position:static;width:32px;height:32px;font-size:12px;flex:none">G</span><div class="grow">${esc(g)} <span class="tag t-wait">게스트</span></div><span class="sub" style="margin:0">${esc(a.name)} 데려옴</span></div>`).join('')).join('') || '<div class="sub">없어요</div>';
   const banner = m.canceled ? `<div class="warn" style="background:#FFECEC;color:#7A0A14;border-radius:12px;padding:12px 14px;margin-top:12px"><b>경기가 취소되었어요</b><br>${esc((m.change_note || '').replace(/^경기 취소 · ?/, ''))}</div>`
@@ -1664,7 +1666,13 @@ async function matchDetail(id){
     await api('attend', { id:m.id, status:'참석', guests:[...myG, n] }); toast(`${n} 게스트 추가`); matchDetail(id) };
   window.guestDel = async (mid, i) => { await api('attend', { id:mid, status:'참석', guests: myG.filter((_, k) => k != i) }); matchDetail(id) };
 }
-async function doAttend(id, s){ await api('attend', { id, status:s }); toast(s + '(으)로 출책했어요'); matchDetail(id) }
+// 탈퇴 예정자 (회비 미납 3개월): 경기 참석 시 1회 참석비
+let LVC = null;
+async function leavingInfo(force){ if(!LVC || force || Date.now() - LVC.at > 60000){ try { const r = await rpc('leaving', { p_token: TOKEN || '' }); if(r && !r.err) LVC = { at: Date.now(), fee: +r.fee || 50, ids: new Set((r.list || []).map(x => x.id)), list: r.list || [] } } catch(_){} } return LVC || { fee: 50, ids: new Set(), list: [] } }
+async function doAttend(id, s){
+  if(s == '참석' && ME.leaving_at){ const L = await leavingInfo();
+    if(!await ask('탈퇴 예정자 참석 안내', { msg: `회비 미납으로 탈퇴 예정자가 되어, 경기에 참석하면 1회 ${yen(L.fee)}을 내야 해요.\n미납 회비를 모두 내면 회원으로 돌아갑니다.`, ok: `${yen(L.fee)} 내고 참석` })) return }
+  await api('attend', { id, status:s }); toast(s + '(으)로 출책했어요'); matchDetail(id) }
 async function rsvpFix(id, mid, name){
   const v = await ask(`${name}님 출책 변경`, { msg:'운영진이 대신 바꿔요 (마감 후에도 가능).', inputs:[{ opts:['참석','불참','미정'] }], ok:'변경' }); if(!v) return;
   await api('attend', { id, mid, status:v }); toast('바꿨어요'); matchDetail(id) }
@@ -1753,6 +1761,7 @@ async function rulesPage(){
 
 // ───── 조직도 · 회칙 ─────
 async function org(){
+  const LVL = (await leavingInfo(true)).list;
   const r = await api('org'), can = ['회장','총무'].includes(ME.role) || !!ME.dev;
   const ORD = STAFF, rank = u => (ORD.indexOf(u.role) + 1) || 9;
   const staff = r.users.filter(u => ORD.includes(u.role) || u.position).sort((a,b) => rank(a) - rank(b));
@@ -1762,8 +1771,9 @@ async function org(){
     <a class="card" href="#/rules" style="display:flex;align-items:center;gap:12px;text-decoration:none;color:inherit"><span class="pic" style="background:#FFECEC;color:var(--red)">${ico('book', 20)}</span><div class="grow"><div style="font-weight:800">회칙 전문 · 검색</div><div class="sub">장·조별로 보고 단어로 찾기</div></div><span style="color:#B0B8C1">${ico('chev', 18)}</span></a>
     ${card('원본 파일', `${R ? `<a class="file" href="${esc(safeUrl(R.url))}" target="_blank" rel="noopener noreferrer"><span class="fn">${esc(R.name)}</span><span class="link">열기</span></a><div class="sub">${fdt(R.at)} · ${esc(R.by)} 등록</div>` : '<div class="sub">아직 등록된 회칙이 없습니다</div>'}
       ${can ? `<label class="btn b-ghost" style="position:relative;text-align:center;margin-top:12px">${R ? '새 회칙으로 교체' : '회칙 파일 업로드'}<input id="ru" type="file" accept=".pdf,.doc,.docx,.hwp,.xls,.xlsx,.txt,image/*" style="position:absolute;inset:0;opacity:0;margin:0"></label>` : ''}`)}
-    ${card('게스트 참가비', `<div style="font-size:22px;font-weight:800">${yen((r.club || {}).guest_fee ?? 50)} <span class="sub" style="font-size:14px;font-weight:400">/ 1회 경기 참가</span></div>
-      <div class="hint" style="margin-top:6px">회원이 아닌 게스트(회비 미납으로 전환된 회원 포함)가 경기에 1회 참가할 때 내는 금액입니다.</div>
+    ${card('탈퇴 예정자 참석비', `<div style="font-size:22px;font-weight:800">${yen((r.club || {}).guest_fee ?? 50)} <span class="sub" style="font-size:14px;font-weight:400">/ 1회 경기 참석</span></div>
+      <div class="hint" style="margin-top:6px">회비 미납 3개월로 <b>탈퇴 예정자</b>가 된 회원이 경기에 1회 참석할 때 내는 금액입니다. 미납 회비를 모두 내면 회원으로 돌아가요. <b>게스트는 참가비를 받지 않아요.</b></div>
+      ${LVL.length ? `<div style="margin-top:10px;font-size:14px"><b>지금 탈퇴 예정자</b> · ${LVL.map(x => esc(x.name)).join(', ')}</div>` : ''}
       ${can ? `<div class="row" style="margin-top:10px;flex-wrap:nowrap"><input id="gf" type="number" inputmode="decimal" value="${(r.club || {}).guest_fee ?? 50}" style="margin:0"><button class="btn sm" id="gs" style="width:auto;margin:0;white-space:nowrap">변경</button></div>` : ''}`)}
     ${card('운영진', staff.map(u => `<div class="person">${avi(u.photo, 44)}<div class="grow"><div style="font-weight:700">${esc(u.name)}${u.age != null ? ` <span class="sub" style="font-weight:400">${u.age}</span>` : ''}</div><div class="sub">${esc(u.position || u.role)}${u.position && u.role != '회원' ? ' · ' + esc(u.role) : ''}</div></div></div>`).join('') || empty('운영진 정보가 없습니다'))}
     ${card(`회원 ${mem.length}명`, `<div class="chips">${mem.map(u => `<span class="chip" style="padding-left:12px">${avi(u.photo, 22)}${esc(u.name)}${u.age != null ? ` <span style="color:var(--sub);font-weight:400">${u.age}</span>` : ''}</span>`).join('')}</div>`)}

@@ -1,4 +1,4 @@
--- 패치: 월말 결산 알림 + 탈퇴 예정자(미납 3개월) + 총무 업무·용품 + 신입 지급품 알림 + 아이폰(웹) 폰 알림 + 엑셀 장부 + 카풀 — 여러 번 실행해도 안전
+-- 패치: 결산 발행 결재(감사·회장 승인) + 월말 결산 알림 + 탈퇴 예정자(미납 3개월) + 총무 업무 …
 set search_path=public, extensions;
 -- ───── 총무 업무: 용품 현황 · 구매처 · 업무 안내 · 신입 지급품 (가입 승인 시 총무에게 알림) ─────
 alter table members add column if not exists kit_at timestamptz;
@@ -330,4 +330,99 @@ begin
  'list', coalesce((select jsonb_agg(jsonb_build_object('id',id,'name',name,'since',leaving_at) order by leaving_at, name) from members where leaving_at is not null and left_at is null and approved),'[]'::jsonb));
 end $$;
 grant execute on function leaving(text) to anon, authenticated;
+-- 결산 발행 결재: 총무(또는 회장)가 월말·연말 결산 발행을 요청 → 감사 확인 + 회장 승인 → 전체 공지로 자동 발행
+-- 감사는 회장이 결산 화면에서 지정 (직책과 별개 · 1명). 감사가 없으면 회장 승인만으로 발행
+alter table members add column if not exists auditor boolean default false;
+create table if not exists settle_pubs(
+ id bigint generated always as identity primary key,
+ period text not null, title text, body text, status text default '대기',
+ req_id bigint, req_name text, req_at timestamptz default now(),
+ ok_audit text, ok_audit_at timestamptz, ok_boss text, ok_boss_at timestamptz,
+ reason text, notice_id bigint, done_at timestamptz);
+alter table settle_pubs enable row level security;
+create index if not exists settle_pubs_period on settle_pubs(period, id desc);
+
+create or replace function settle(p_token text, p_action text, p_d jsonb default '{}')
+returns jsonb language plpgsql security definer set search_path=public, extensions as $$
+declare me members; s settle_pubs; aud members; is_aud boolean; is_boss boolean; can_req boolean; nid bigint; lnk text;
+begin
+ select m.* into me from sessions x join members m on m.id = x.member_id
+  where x.token::text = p_token and m.approved and x.created_at > now() - interval '180 days';
+ if me.id is null then return jsonb_build_object('err','다시 로그인해 주세요','auth',true); end if;
+ select * into aud from members where auditor and approved and left_at is null order by id limit 1;
+ is_aud := coalesce(me.auditor,false) and me.left_at is null;
+ is_boss := me.role = '회장' or (coalesce(me.dev,false) and not exists(select 1 from members where role='회장' and approved and not coalesce(dev,false) and id <> me.id));
+ can_req := me.role in ('회장','총무') or coalesce(me.dev,false);
+
+ if p_action = 'mine' then  -- 홈: 내가 승인할 결산
+  return jsonb_build_object('list', coalesce((select jsonb_agg(jsonb_build_object('id',id,'period',period,'title',title) order by id) from settle_pubs
+   where status='대기' and ((is_aud and ok_audit is null) or (is_boss and ok_boss is null and (ok_audit is not null or aud.id is null)))),'[]'::jsonb));
+ end if;
+
+ if p_action = 'auditor' then  -- 회장이 감사 지정/해제
+  if not is_boss then return _err('회장만 감사를 지정할 수 있습니다'); end if;
+  update members set auditor = false where auditor and id is distinct from nullif(p_d->>'id','')::bigint;
+  if nullif(p_d->>'id','') is not null then
+   update members set auditor = true where id = (p_d->>'id')::bigint and approved and left_at is null;
+   perform _notify(array[(p_d->>'id')::bigint], '감사로 지정되었어요', '월말·연말 결산은 감사 확인 후 발행돼요', '#/report');
+  end if;
+  return jsonb_build_object('ok',true);
+ end if;
+
+ if p_action = 'get' then
+  select * into s from settle_pubs where period = p_d->>'period' order by id desc limit 1;
+  return jsonb_build_object('pub', case when s.id is null then null else to_jsonb(s) end,
+   'auditor', case when aud.id is null then null else jsonb_build_object('id',aud.id,'name',aud.name) end,
+   'boss', (select name from members where role='회장' and approved and left_at is null order by id limit 1),
+   'me', jsonb_build_object('aud',is_aud,'boss',is_boss,'req',can_req),
+   'members', case when is_boss then coalesce((select jsonb_agg(jsonb_build_object('id',id,'name',name,'role',role) order by name) from members
+     where approved and left_at is null and not coalesce(dev,false) and role <> '게스트'),'[]'::jsonb) end);
+ end if;
+
+ if p_action = 'request' then
+  if not can_req then return _err('회장·총무만 발행을 요청할 수 있습니다'); end if;
+  if coalesce(p_d->>'period','') !~ '^\d{4}(-\d{2})?$' or coalesce(trim(p_d->>'body'),'') = '' then return _err('결산 내용이 없습니다'); end if;
+  update settle_pubs set status='취소', done_at=now() where period=p_d->>'period' and status='대기';
+  insert into settle_pubs(period, title, body, req_id, req_name, ok_boss, ok_boss_at)
+   values(p_d->>'period', left(trim(p_d->>'title'),100), left(p_d->>'body',5000), me.id, me.name,
+    case when is_boss then me.name end, case when is_boss then now() end) returning * into s;
+ elsif p_action in ('approve','reject','cancel') then
+  select * into s from settle_pubs where id = (p_d->>'id')::bigint for update;
+  if s.id is null or s.status <> '대기' then return _err('이미 처리된 요청입니다'); end if;
+  if p_action = 'cancel' then
+   if s.req_id <> me.id and not is_boss then return _err('요청한 사람이나 회장만 취소할 수 있습니다'); end if;
+   update settle_pubs set status='취소', done_at=now() where id=s.id; return jsonb_build_object('ok',true);
+  end if;
+  if not ((is_aud and s.ok_audit is null) or (is_boss and s.ok_boss is null)) then return _err('지금은 승인할 차례가 아닙니다'); end if;
+  if is_boss and not is_aud and s.ok_audit is null and aud.id is not null and p_action = 'approve' then return _err('감사 확인이 먼저 필요합니다'); end if;
+  if p_action = 'reject' then
+   update settle_pubs set status='반려', reason=left(coalesce(nullif(trim(p_d->>'reason'),''),'사유 없음'),300), done_at=now() where id=s.id;
+   perform _notify(array[s.req_id], '결산 발행 반려', s.title||' · '||me.name||': '||left(coalesce(nullif(trim(p_d->>'reason'),''),'사유 없음'),100), '#/report/'||s.period);
+   return jsonb_build_object('ok',true);
+  end if;
+  update settle_pubs set ok_audit = case when is_aud and ok_audit is null then me.name else ok_audit end,
+   ok_audit_at = case when is_aud and ok_audit is null then now() else ok_audit_at end,
+   ok_boss = case when is_boss and ok_boss is null and (ok_audit is not null or is_aud or aud.id is null) then me.name else ok_boss end,
+   ok_boss_at = case when is_boss and ok_boss is null and (ok_audit is not null or is_aud or aud.id is null) then now() else ok_boss_at end
+   where id=s.id returning * into s;
+ else return _err('알 수 없는 요청');
+ end if;
+
+ lnk := '#/report/'||s.period;
+ if s.ok_boss is not null and (s.ok_audit is not null or aud.id is null) then  -- 승인 완료 → 공지 발행
+  insert into notices(title, body, by_name) values(s.title,
+   s.body||E'\n\n✅ 확인: '||concat_ws(' · ', case when s.ok_audit is not null then '감사 '||s.ok_audit end, '회장 '||s.ok_boss), s.req_name) returning id into nid;
+  update settle_pubs set status='발행', notice_id=nid, done_at=now() where id=s.id;
+  perform _notify(_ids(null), '📊 '||s.title, '감사·회장 확인을 마친 결산이 공지로 올라왔어요', '#/notice/'||nid);
+  if s.req_id <> me.id then perform _notify(array[s.req_id], '결산 발행 완료', s.title, '#/notice/'||nid); end if;
+  return jsonb_build_object('ok',true,'published',true,'notice',nid);
+ end if;
+ if s.ok_audit is null and aud.id is not null then
+  perform _notify(array[aud.id], '결산 확인 요청 (감사)', s.title||' · '||s.req_name||' 요청', lnk);
+ else
+  perform _notify(_ids(array['회장']), '결산 발행 승인 요청', s.title||case when s.ok_audit is not null then ' · 감사 확인 완료' else '' end, lnk);
+ end if;
+ return jsonb_build_object('ok',true);
+end $$;
+grant execute on function settle(text,text,jsonb) to anon, authenticated;
 select '설치 완료' as result;

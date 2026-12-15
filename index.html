@@ -255,7 +255,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WKFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612151602';
+const APPVER = '202612151618';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -448,7 +448,8 @@ async function carpool(mid){
   const box = $('#carpool'); if(!box) return;
   let r; try { r = await rideApi('list', { match_id: mid }) } catch(_){ return }
   if(!$('#carpool')) return;
-  const mineRide = r.rides.find(x => x.driver_id == ME.id), myPax = r.rides.find(x => x.pax.some(p => p.id == ME.id)), myReq = r.reqs.find(p => p.id == ME.id);
+  r.rides.forEach(x => x.wait = x.wait || []); const NUM = n => '①②③④⑤⑥⑦⑧⑨'[n] || (n + 1) + '.';
+  const mineRide = r.rides.find(x => x.driver_id == ME.id), myPax = r.rides.find(x => x.pax.some(p => p.id == ME.id)), myReq = r.reqs.find(p => p.id == ME.id), myWait = r.rides.find(x => x.wait.some(p => p.id == ME.id));
   const left = r.rides.reduce((a, x) => a + Math.max(0, x.seats - x.pax.length), 0);
   const chips = a => (a || []).length ? `<div class="chips" style="margin-top:6px">${a.map(x => `<span class="chip">${esc(x)}</span>`).join('')}</div>` : '';
   const copyB = t => `<button class="btn b-ghost sm" style="width:auto;margin:0" onclick="copyText(${esc(JSON.stringify(t))})">위치 복사</button>`;
@@ -456,31 +457,41 @@ async function carpool(mid){
   if(mineRide){
     h = `<div class="ct"><span>🚗 이번 경기 운행</span><span class="sub" style="margin:0">내 차 · 탑승 ${mineRide.pax.length}/${mineRide.seats}</span></div>
       <div class="sub" style="margin:0">${esc(mineRide.model || '')}${mineRide.depart ? ' · ' + esc(mineRide.depart) + ' 출발' : ''}</div>${chips(mineRide.areas)}
-      <div style="font-weight:800;margin:14px 0 2px">탑승자</div>
-      ${mineRide.pax.map(p => `<div class="it" style="padding:8px 0"><div class="grow"><b>${esc(p.name)}</b><div class="sub" style="margin:0">${esc(p.pickup)}</div></div><div class="row">${copyB(p.pickup)}<button class="btn b-ghost sm" style="width:auto;margin:0;color:#B3101E" onclick="rideDo('kick',${mid},{member_id:${p.id}})">내리기</button></div></div>`).join('') || '<div class="sub">아직 없어요</div>'}
-      ${r.reqs.length ? `<div style="font-weight:800;margin:14px 0 2px">차 없는 픽업 요청 ${r.reqs.length}명</div>` + r.reqs.map(p => `<div class="it" style="padding:8px 0"><div class="grow"><b>${esc(p.name)}</b><div class="sub" style="margin:0">${esc(p.pickup)}</div></div><div class="row">${copyB(p.pickup)}<button class="btn sm" style="width:auto;margin:0" onclick="rideDo('pick',${mid},{member_id:${p.id}})">태우기</button></div></div>`).join('') : ''}
+      <div style="font-weight:800;margin:14px 0 2px">탑승자 <span class="sub" style="display:inline;margin:0;font-weight:400">(선착순)</span></div>
+      ${mineRide.pax.map((p, n) => `<div class="it" style="padding:8px 0"><div class="grow"><b>${NUM(n)} ${esc(p.name)}</b><div class="sub" style="margin:0">${esc(p.pickup)}</div></div><div class="row">${copyB(p.pickup)}<button class="btn b-ghost sm" style="width:auto;margin:0;color:#B3101E" onclick="rideKick(${mid},${p.id},'${esc(p.name)}')">내리기</button></div></div>`).join('') || '<div class="sub">아직 없어요</div>'}
+      ${mineRide.wait.length ? `<div class="sub" style="margin:8px 0 0">대기 ${mineRide.wait.length}명 · ${mineRide.wait.map((p, n) => (n + 1) + '. ' + esc(p.name)).join(' ')} — 자리가 나면 순서대로 자동 탑승</div>` : ''}
+      ${r.reqs.length ? `<div style="font-weight:800;margin:14px 0 2px">아직 차가 없는 사람 ${r.reqs.length}명 <span class="sub" style="display:inline;margin:0;font-weight:400">(요청 순)</span></div>` + r.reqs.map((p, n) => `<div class="it" style="padding:8px 0"><div class="grow"><b>${n + 1}. ${esc(p.name)}</b><div class="sub" style="margin:0">${esc(p.pickup)}</div></div><div class="row">${copyB(p.pickup)}<button class="btn sm" style="width:auto;margin:0" onclick="rideDo('pick',${mid},{member_id:${p.id}})">태우기</button></div></div>`).join('') : ''}
       <button class="btn b-ghost" onclick="rideOpen(${mid}, true)">출발 시간·인원·지역 바꾸기</button>
       <button class="btn b-ghost" style="color:#B3101E" onclick="rideDo('close',${mid},{},'이번 경기 운행을 취소할까요? 탑승자는 픽업 요청으로 바뀌고 알림이 가요.')">이번 경기 운행 취소</button>`;
   } else {
     h = `<div class="ct"><span>🚗 카풀</span><span class="sub" style="margin:0">${r.rides.length ? `차 ${r.rides.length}대 · 남은 자리 ${left}` : '아직 운행하는 차가 없어요'}</span></div>
-      ${r.rides.map(x => { const full = x.pax.length >= x.seats, me = myPax && myPax.id == x.id;
-        return `<div class="car"><div style="display:flex;justify-content:space-between;font-weight:800;font-size:16px"><span>${esc(x.driver)}${me ? ' <span class="tag t-done" style="font-size:11px">내가 탄 차</span>' : ''}</span><span style="color:${full ? '#B3101E' : '#0E7A3D'}">${full ? '자리 없음' : (x.seats - x.pax.length) + '자리 남음'}</span></div>
+      ${r.rides.map(x => { const full = x.pax.length >= x.seats, me = myPax && myPax.id == x.id, wme = myWait && myWait.id == x.id, wn = x.wait.findIndex(p => p.id == ME.id);
+        return `<div class="car"><div style="display:flex;justify-content:space-between;font-weight:800;font-size:16px"><span>${esc(x.driver)}${me ? ' <span class="tag t-done" style="font-size:11px">내가 탄 차</span>' : wme ? ` <span class="tag t-wait" style="font-size:11px">대기 ${wn + 1}번째</span>` : ''}</span><span style="color:${full ? '#B3101E' : '#0E7A3D'}">${full ? `만석 ${x.pax.length}/${x.seats}` : (x.seats - x.pax.length) + '자리 남음'}</span></div>
           <div class="sub" style="margin:2px 0 0">${esc(x.model || '')}${x.depart ? ' · ' + esc(x.depart) + ' 출발' : ''}</div>
           <div class="seatrow">${Array.from({ length: x.seats }, (_, i) => x.pax[i] ? `<div class="seat on">${esc(x.pax[i].name[0])}</div>` : '<div class="seat">·</div>').join('')}</div>
-          ${chips(x.areas)}${x.pax.length ? `<div class="sub" style="margin-top:6px">탑승: ${x.pax.map(p => esc(p.name)).join(', ')}</div>` : ''}
-          ${me ? `<button class="btn b-ghost" style="color:#B3101E" onclick="rideDo('leave',${mid},{},'탑승을 취소할까요?')">탑승 취소</button>` : full || !r.going ? '' : `<button class="btn ${myPax ? 'b-ghost' : ''}" onclick="rideJoin(${mid},${x.id})">이 차 타기</button>`}</div>` }).join('')}
+          ${chips(x.areas)}${x.pax.length ? `<div class="sub" style="margin-top:6px">탑승: ${x.pax.map((p, n) => NUM(n) + ' ' + esc(p.name)).join(' ')}</div>` : ''}${x.wait.length ? `<div class="sub" style="margin-top:2px">대기 ${x.wait.length}명 · 자리가 나면 대기 순서대로 자동 탑승</div>` : ''}
+          ${me ? `<button class="btn b-ghost" style="color:#B3101E" onclick="rideDo('leave',${mid},{},'탑승을 취소할까요?${x.wait.length ? ' 대기 1번째 회원이 자동으로 타요.' : ''}')">탑승 취소</button>`
+            : wme ? `<button class="btn b-ghost" onclick="rideDo('leave',${mid},{},'대기를 취소할까요?')">대기 취소</button>`
+            : !r.going ? '' : full ? (myPax ? '' : `<button class="btn b-ghost" onclick="rideJoin(${mid},${x.id},true)">대기 신청 (${x.wait.length + 1}번째)</button>`)
+            : `<button class="btn ${myPax ? 'b-ghost' : ''}" onclick="rideJoin(${mid},${x.id})">${myPax ? '이 차로 옮기기' : '이 차 타기'} (${x.pax.length + 1}번째 자리)</button>`}</div>` }).join('')}
       ${r.going ? `${myPax ? '' : `<label>내 픽업 위치</label><input id="rpu" maxlength="120" value="${esc((myReq && myReq.pickup) || r.pickup || '')}" placeholder="예) 신구 완다광장 북문">`}
+        ${myWait ? `<div class="hint" style="margin-top:8px;color:#23406B">${esc(myWait.driver)}님 차에 대기 중이에요. 자리가 나면 자동으로 타고 알림이 가요.</div>` : ''}
         ${myReq ? `<div class="hint" style="margin-top:8px;color:#23406B">픽업 요청을 올려 뒀어요. 운전자가 '태우기'를 누르면 알림이 가요.</div><button class="btn b-ghost" onclick="rideDo('leave',${mid},{},'픽업 요청을 취소할까요?')">픽업 요청 취소</button>`
-          : myPax ? '' : `<button class="btn b-ghost" onclick="rideJoin(${mid}, null)">맞는 차가 없어요 → 픽업 요청만 올리기</button>`}
+          : myPax || myWait ? '' : `<button class="btn b-ghost" onclick="rideJoin(${mid}, null)">맞는 차가 없어요 → 픽업 요청만 올리기</button>`}
         ${myPax ? '' : `<button class="btn b-ghost" onclick="rideOpen(${mid})">🚗 내 차로 운행하기</button>`}
-        <div class="hint" style="margin-top:8px">'이 차 타기'를 누르면 운전자에게 알림이 가요. 위치가 안 맞으면 운전자가 내릴 수 있어요.</div>`
+        <div class="hint" style="margin-top:8px">탑승은 <b>선착순</b>이에요. 꽉 찬 차는 대기 신청을 하면 자리가 날 때 순서대로 자동으로 타요. 위치가 안 맞으면 운전자가 사유를 적고 내릴 수 있어요.</div>`
         : '<div class="hint" style="margin-top:8px">출책에서 <b>참석</b>을 누르면 카풀을 이용할 수 있어요.</div>'}`;
   }
   box.className = 'card'; box.innerHTML = h;
 }
-async function rideJoin(mid, rid){
-  const pu = $('#rpu') ? $('#rpu').value.trim() : ''; if(!pu) { toast('픽업 위치를 적어 주세요'); $('#rpu') && $('#rpu').focus(); return }
-  await rideApi('join', { match_id: mid, ride_id: rid, pickup: pu }); toast(rid ? '탔어요 · 운전자에게 알림이 갔어요' : '픽업 요청을 올렸어요'); carpool(mid) }
+async function rideJoin(mid, rid, wait){
+  const pu = $('#rpu') ? $('#rpu').value.trim() : (ME.pickup || ''); if(!pu) { toast('픽업 위치를 적어 주세요'); $('#rpu') && $('#rpu').focus(); return }
+  const r = await rideApi('join', { match_id: mid, ride_id: rid, pickup: pu, wait: !!wait });
+  toast(r && r.wait ? `대기 ${r.wait}번째로 신청했어요 · 자리가 나면 자동으로 타요` : rid ? '탔어요 · 운전자에게 알림이 갔어요' : '픽업 요청을 올렸어요'); carpool(mid) }
+async function rideKick(mid, id, name){
+  const v = await ask(`${name}님을 내릴까요?`, { msg: '선착순으로 탄 회원이에요. 사유가 본인에게 알림으로 가요.', inputs: [{ ph: '사유 (예: 픽업 위치가 너무 멀어요)' }], ok: '내리기', danger: true });
+  if(v === null) return; if(!v.trim()) return toast('사유를 적어 주세요');
+  await rideApi('kick', { match_id: mid, member_id: id, reason: v.trim() }); toast('내렸어요 · 대기자가 있으면 자동으로 타요'); carpool(mid) }
 async function rideDo(act, mid, d, confirmMsg){
   if(confirmMsg && !await ask(confirmMsg, { ok:'확인', danger: true })) return;
   await rideApi(act, { match_id: mid, ...d }); carpool(mid) }

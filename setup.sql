@@ -538,9 +538,27 @@ create table if not exists ride_pax(
 alter table rides enable row level security;
 alter table ride_pax enable row level security;
 
+-- 카풀 선착순 대기: 만석인 차에 대기 → 자리가 나면 대기 순서대로 자동 탑승
+alter table ride_pax add column if not exists wait_ride bigint references rides(id) on delete set null;
+create or replace function _ride_fill(p_rid bigint) returns void
+language plpgsql security definer set search_path=public as $$
+declare r rides; x ride_pax; d text;
+begin
+ select * into r from rides where id=p_rid; if r.id is null then return; end if;
+ d := (select name from members where id=r.driver_id);
+ loop
+  exit when (select count(*) from ride_pax where ride_id=r.id) >= r.seats;
+  select * into x from ride_pax where wait_ride=r.id and ride_id is null order by at limit 1 for update;
+  exit when x.member_id is null;
+  update ride_pax set ride_id=r.id, wait_ride=null, at=now() where match_id=x.match_id and member_id=x.member_id;
+  perform _notify(array[x.member_id], '🚗 카풀 자동 탑승', '자리가 나서 '||d||'님 차에 탔어요'||case when r.depart<>'' then ' · '||r.depart||' 출발' else '' end, '#/match/'||r.match_id);
+  perform _notify(array[r.driver_id], '카풀 탑승 (대기 순서)', (select name from members where id=x.member_id)||'님이 탔어요 · 픽업: '||coalesce(x.pickup,''), '#/match/'||r.match_id);
+ end loop;
+end $$;
+revoke all on function _ride_fill(bigint) from public, anon, authenticated;
 create or replace function ride(p_token text, p_action text, p_d jsonb default '{}') returns jsonb
 language plpgsql security definer set search_path=public, extensions as $$
-declare me members; mid bigint; rid bigint; r rides; n int; who bigint; t text;
+declare me members; mid bigint; rid bigint; r rides; n int; who bigint; t text; old bigint; w boolean;
 begin
  select m.* into me from sessions s join members m on m.id = s.member_id
  where s.token::text = p_token and m.approved and s.created_at > now() - interval '180 days';
@@ -568,15 +586,17 @@ begin
  perform _notify(array(select member_id from ride_pax where ride_id=r.id), '카풀 운행 취소', (select name from members where id=r.driver_id)||'님 차 운행이 취소되어 픽업 요청으로 바뀌었어요', '#/match/'||mid);
  update ride_pax set ride_id=null where ride_id=r.id; delete from rides where id=r.id;
  end loop;
+ perform _ride_fill(id) from rides where match_id=mid;
 
  if p_action = 'list' then
  return jsonb_build_object(
  'rides', coalesce((select jsonb_agg(jsonb_build_object('id',rd.id,'driver_id',rd.driver_id,'driver',d.name,'photo',d.photo,'model',d.car->>'model','plate',d.car->>'plate',
  'depart',rd.depart,'seats',rd.seats,'areas',rd.areas,
- 'pax', coalesce((select jsonb_agg(jsonb_build_object('id',x.member_id,'name',m.name,'pickup',x.pickup) order by x.at) from ride_pax x join members m on m.id=x.member_id where x.ride_id=rd.id),'[]'::jsonb)) order by rd.created_at)
+ 'pax', coalesce((select jsonb_agg(jsonb_build_object('id',x.member_id,'name',m.name,'pickup',x.pickup) order by x.at) from ride_pax x join members m on m.id=x.member_id where x.ride_id=rd.id),'[]'::jsonb),
+ 'wait', coalesce((select jsonb_agg(jsonb_build_object('id',x.member_id,'name',m.name,'pickup',x.pickup) order by x.at) from ride_pax x join members m on m.id=x.member_id where x.wait_ride=rd.id and x.ride_id is null),'[]'::jsonb)) order by rd.created_at)
  from rides rd join members d on d.id=rd.driver_id where rd.match_id=mid),'[]'::jsonb),
  'reqs', coalesce((select jsonb_agg(jsonb_build_object('id',x.member_id,'name',m.name,'pickup',x.pickup) order by x.at)
- from ride_pax x join members m on m.id=x.member_id where x.match_id=mid and x.ride_id is null),'[]'::jsonb),
+ from ride_pax x join members m on m.id=x.member_id where x.match_id=mid and x.ride_id is null and x.wait_ride is null),'[]'::jsonb),
  'car', me.car, 'pickup', coalesce(me.pickup,''),
  'going', exists(select 1 from attends a where a.match_id=mid and a.member_id=me.id and a.status='참석'));
  end if;
@@ -593,12 +613,13 @@ begin
  coalesce((select jsonb_agg(left(trim(a#>>'{}'),30)) from jsonb_array_elements(coalesce(p_d->'areas', me.car->'areas', '[]')) a where trim(a#>>'{}') <> ''),'[]'::jsonb))
  on conflict(match_id, driver_id) do update set depart=excluded.depart, seats=excluded.seats, areas=excluded.areas;
  if (select count(*) from ride_pax x join rides rd on rd.id=x.ride_id where rd.match_id=mid and rd.driver_id=me.id) > n then return _err('이미 탄 사람이 더 많아요. 먼저 내리기를 해 주세요'); end if;
+ perform _ride_fill(id) from rides where match_id=mid and driver_id=me.id;
  return jsonb_build_object('ok',true);
  elsif p_action = 'close' then
  select * into r from rides where match_id=mid and driver_id=me.id;
  if r.id is null then return jsonb_build_object('ok',true); end if;
- perform _notify(array(select member_id from ride_pax where ride_id=r.id), '카풀 운행 취소', me.name||'님 차 운행이 취소되어 픽업 요청으로 바뀌었어요. 다른 차를 골라 주세요', '#/match/'||mid);
- update ride_pax set ride_id=null where ride_id=r.id; delete from rides where id=r.id;
+ perform _notify(array(select member_id from ride_pax where ride_id=r.id or wait_ride=r.id), '카풀 운행 취소', me.name||'님 차 운행이 취소되어 픽업 요청으로 바뀌었어요. 다른 차를 골라 주세요', '#/match/'||mid);
+ update ride_pax set ride_id=null, wait_ride=null where ride_id=r.id or wait_ride=r.id; delete from rides where id=r.id;
  return jsonb_build_object('ok',true);
  elsif p_action = 'join' then
  -- ride_id 있으면 그 차에 탑승, 없으면 픽업 요청만
@@ -606,20 +627,31 @@ begin
  if exists(select 1 from rides where match_id=mid and driver_id=me.id) then return _err('운전자는 다른 차에 탈 수 없어요 (먼저 운행 취소)'); end if;
  t := left(trim(coalesce(nullif(p_d->>'pickup',''), me.pickup, '')),120);
  if t = '' then return _err('픽업 위치를 적어 주세요'); end if;
+ select ride_id into old from ride_pax where match_id=mid and member_id=me.id;
+ w := false;
  if rid is not null then
  select * into r from rides where id=rid and match_id=mid for update;
  if r.id is null then return _err('운행이 취소된 차입니다'); end if;
- if (select count(*) from ride_pax where ride_id=rid and member_id<>me.id) >= r.seats then return _err('자리가 다 찼어요'); end if;
+ if old is distinct from rid and (select count(*) from ride_pax where ride_id=rid and member_id<>me.id) >= r.seats then
+  if not coalesce((p_d->>'wait')::boolean,false) then return _err('자리가 다 찼어요 · 대기 신청을 해 주세요'); end if;
+  w := true;
  end if;
- insert into ride_pax(match_id, member_id, ride_id, pickup) values(mid, me.id, rid, t)
- on conflict(match_id, member_id) do update set ride_id=excluded.ride_id, pickup=excluded.pickup, at=now();
- if rid is not null then perform _notify(array[r.driver_id], '카풀 탑승', me.name||'님이 탔어요 · 픽업: '||t, '#/match/'||mid);
+ end if;
+ if old is not distinct from rid and rid is not null then
+  update ride_pax set pickup=t where match_id=mid and member_id=me.id; return jsonb_build_object('ok',true);
+ end if;
+ insert into ride_pax(match_id, member_id, ride_id, wait_ride, pickup) values(mid, me.id, case when w then null else rid end, case when w then rid end, t)
+ on conflict(match_id, member_id) do update set ride_id=excluded.ride_id, wait_ride=excluded.wait_ride, pickup=excluded.pickup, at=now();
+ if old is not null and old is distinct from rid then perform _ride_fill(old); end if;
+ if w then perform _notify(array[r.driver_id], '카풀 대기', me.name||'님이 대기를 신청했어요 · 자리가 나면 순서대로 자동 탑승', '#/match/'||mid);
+  return jsonb_build_object('ok',true,'wait',(select count(*) from ride_pax where wait_ride=rid and ride_id is null));
+ elsif rid is not null then perform _notify(array[r.driver_id], '카풀 탑승', me.name||'님이 탔어요 · 픽업: '||t, '#/match/'||mid);
  else perform _notify(array(select driver_id from rides where match_id=mid), '픽업 요청', me.name||'님이 픽업을 요청했어요 · '||t, '#/match/'||mid); end if;
  return jsonb_build_object('ok',true);
  elsif p_action = 'leave' then
- select rd.driver_id into who from ride_pax x join rides rd on rd.id=x.ride_id where x.match_id=mid and x.member_id=me.id;
+ select rd.driver_id, rd.id into who, old from ride_pax x join rides rd on rd.id=x.ride_id where x.match_id=mid and x.member_id=me.id;
  delete from ride_pax where match_id=mid and member_id=me.id;
- if who is not null then perform _notify(array[who], '카풀 하차', me.name||'님이 탑승을 취소했어요', '#/match/'||mid); end if;
+ if who is not null then perform _notify(array[who], '카풀 하차', me.name||'님이 탑승을 취소했어요', '#/match/'||mid); perform _ride_fill(old); end if;
  return jsonb_build_object('ok',true);
  elsif p_action in ('kick','pick') then
  -- 운전자: 탑승자 내리기(픽업 요청으로 되돌림) / 픽업 요청자 태우기
@@ -627,11 +659,13 @@ begin
  if r.id is null then return _err('먼저 이번 경기 운행을 켜 주세요'); end if;
  who := (p_d->>'member_id')::bigint;
  if p_action = 'kick' then
- update ride_pax set ride_id=null where match_id=mid and member_id=who and ride_id=r.id;
- if found then perform _notify(array[who], '카풀 하차', me.name||'님 차에서 내려졌어요 (위치가 안 맞는 등). 다른 차를 골라 주세요', '#/match/'||mid); end if;
+ t := left(trim(coalesce(p_d->>'reason','')),80);
+ if t = '' then return _err('내리는 사유를 적어 주세요'); end if;
+ update ride_pax set ride_id=null, wait_ride=null where match_id=mid and member_id=who and ride_id=r.id;
+ if found then perform _notify(array[who], '카풀 하차', me.name||'님 차에서 내려졌어요 · 사유: '||t||' · 다른 차를 골라 주세요', '#/match/'||mid); perform _ride_fill(r.id); end if;
  else
  if (select count(*) from ride_pax where ride_id=r.id) >= r.seats then return _err('자리가 다 찼어요'); end if;
- update ride_pax set ride_id=r.id where match_id=mid and member_id=who and ride_id is null;
+ update ride_pax set ride_id=r.id, at=now() where match_id=mid and member_id=who and ride_id is null and wait_ride is null;
  if not found then return _err('이미 다른 차에 탔어요'); end if;
  perform _notify(array[who], '카풀 확정', me.name||'님 차로 픽업해요'||case when r.depart<>'' then ' · '||r.depart||' 출발' else '' end, '#/match/'||mid);
  end if;

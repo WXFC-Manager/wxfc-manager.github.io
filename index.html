@@ -255,7 +255,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WKFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612151940';
+const APPVER = '202612151947';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -364,7 +364,7 @@ const LS = { get(k){ try { return localStorage.getItem(k) } catch(e){ return nul
              set(k,v){ try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k,v) } catch(e){} } };
 const CLS = { 참석:'done', 불참:'no', 미정:'wait', 부회장검토:'wait', 회장결재:'wait', 부회장결재:'wait', 지급대기:'ok', 승인:'ok', 지급완료:'done', 반려:'no', 접수:'wait', 처리중:'ok', 완료:'done' };
 const STAFF = ['회장','부회장','총무','감독','코치'];
-const isStaff = () => ME && STAFF.includes(ME.role);
+const isStaff = () => ME && (STAFF.includes(ME.role) || !!ME.dev);  // 개발자(root) 계정도 운영진 화면
 const isAdm = () => ME && (ME.role == '회장' || !!ME.dev);  // 시스템 관리: 회장 + 개발자(최고 관리자)
 const vAdmin = () => ME && (isAdm() || !!ME.video_admin);  // 영상 관리: 회장·개발자 + 회장이 지정한 사람
 const tag = s => `<span class="tag t-${CLS[s]||'wait'}">${esc(s)}</span>`;

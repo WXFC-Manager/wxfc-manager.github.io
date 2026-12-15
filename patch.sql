@@ -358,14 +358,14 @@ begin
  cur_ym := to_char(now() at time zone 'Asia/Shanghai','YYYY-MM');
  nxt_ym := to_char((now() at time zone 'Asia/Shanghai') + interval '1 month','YYYY-MM');
  mo := split_part(cur_ym,'-',2)::int; yr := split_part(cur_ym,'-',1)::int;
- -- 낼 수 있는 항목: 이번 달·다음 달 월 회비, 1~6월엔 올해 연납, 10~12월엔 내년 연납 (이미 냈거나 확인 대기 중이면 제외)
+ -- 낼 수 있는 항목: 이번 달·(같은 해) 다음 달 월 회비, 1~6월엔 올해 연납 — 내년 회비는 1월부터 (이미 냈거나 확인 대기 중이면 제외)
  select coalesce(jsonb_agg(o order by n),'[]'::jsonb) into opts from (
   select n, jsonb_build_object('kind',k,'ym',y,'amount',a,'label',l) o from (values
    (1,'월',cur_ym,amt, mo||'월 회비'),
    (2,'월',nxt_ym,amt, case when left(nxt_ym,4)<>left(cur_ym,4) then left(nxt_ym,4)||'년 ' else '' end||split_part(nxt_ym,'-',2)::int||'월 회비'),
    (3,'연납',yr::text,yamt, yr||'년 연납'),
    (4,'연납',(yr+1)::text,yamt, (yr+1)||'년 연납')) v(n,k,y,a,l)
-  where a > 0 and (n <> 3 or mo <= 6) and (n <> 4 or mo >= 10)
+  where a > 0 and (n <> 2 or left(nxt_ym,4) = left(cur_ym,4)) and (n <> 3 or mo <= 6) and n <> 4
    and not exists(select 1 from dues u where u.member_id=me.id and (u.ym = v.y or (v.k='월' and u.ym = left(v.y,4)) or (v.k='연납' and u.ym like v.y||'-%' and false)) and (u.status in ('납부','면제','연납')))
    and not exists(select 1 from dues_claims z where z.member_id=me.id and (z.ym=v.y or (v.k='월' and z.ym=left(v.y,4))) and z.status in ('대기','자동확인','확인'))) q;
 

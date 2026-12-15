@@ -121,6 +121,14 @@ nav a.on{color:var(--ink);font-weight:700}
 /* 새 디자인 공통 */
 .top{display:flex;align-items:center;gap:10px;padding:4px 4px 14px}
 .top img{width:34px;height:34px;border-radius:10px}
+.combo{position:relative}
+.combo input{padding-right:48px}
+.combo .cbt{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:40px;height:36px;border:0;border-left:1px solid var(--line);background:none;display:flex;align-items:center;justify-content:center;color:var(--ink);cursor:pointer}
+.combo .cbt svg{transition:transform .15s}.combo.open .cbt svg{transform:rotate(180deg)}
+.cbl{border:1px solid var(--line);border-radius:12px;margin-top:6px;overflow:hidden;background:#fff}
+.cbl .ci{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:11px 12px;border-top:1px solid var(--line);cursor:pointer;font-size:15px}
+.cbl .ci:first-child{border-top:0}.cbl .ci .cs{font-size:12px;color:#636E7B;text-align:right;flex:none;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cbl .cm{padding:10px 12px;text-align:center;font-size:14px;color:#1A4FB8;border-top:1px solid var(--line);cursor:pointer}
 .top .avi{border-radius:50%;object-fit:cover}
 .top b{font-size:17px;font-weight:800}
 .top .bell{margin-left:auto;position:relative;color:var(--ink2);padding:4px;display:flex}
@@ -247,7 +255,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WKFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612141510';
+const APPVER = '202612151602';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -1919,15 +1927,36 @@ async function videosPage(){
     ${vAdmin() ? card('영상 가져오기', `${vr.requested ? '<div class="sub" style="margin:0 0 8px"><b style="color:#8A6D00">가져오기 요청됨 (' + fdt(vr.requested) + ')</b></div>' : ''}
       <button class="btn b-ghost" id="sreq">새 영상 가져오기</button><div class="hint" style="margin-top:6px">누르면 10~20분 안에 XbotGo에서 새 영상을 가져옵니다. (평소에는 8시간마다 자동)</div>`) : ''}`);
 }
+// ───── 펼침 목록 입력칸 (▼ 누르면 저장된 항목, 글자 치면 걸러짐, 없으면 새로 입력) ─────
+function comboHtml(id, val, ph){
+  return `<div class="combo" id="${id}_c"><input id="${id}" value="${esc(val || '')}" placeholder="${esc(ph)}" autocomplete="off">
+    <button type="button" class="cbt" aria-label="목록 펼치기"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></button></div><div class="cbl" id="${id}_l" hidden></div>`;
+}
+function comboBind(id, items, onPick){  // items(): [{v, sub}]
+  const inp = $('#' + id), box = $('#' + id + '_c'), L = $('#' + id + '_l'); if(!inp || !L) return;
+  let more = false, typed = false;
+  const draw = () => { const q = typed ? inp.value.trim().toLowerCase() : '', all = items().filter(x => !q || x.v.toLowerCase().includes(q)), show = q || more ? all : all.slice(0, 5);
+    if(!all.length){ L.innerHTML = `<div class="ci" style="cursor:default;color:#636E7B">${q ? '저장된 항목이 없어요 · 이대로 입력하면 새로 저장돼요' : '아직 저장된 항목이 없어요'}</div>`; return }
+    L.innerHTML = show.map((x, n) => `<div class="ci" data-i="${n}"><span class="cn">${esc(x.v)}</span>${x.sub ? `<span class="cs">${esc(x.sub)}</span>` : ''}</div>`).join('')
+      + (!q && !more && all.length > 5 ? `<div class="cm">더보기 (${all.length - 5}개 더)</div>` : '');
+    L.querySelectorAll('.ci[data-i]').forEach(el => el.onclick = () => { inp.value = show[+el.dataset.i].v; close(); onPick && onPick(inp.value) });
+    const m = L.querySelector('.cm'); if(m) m.onclick = e => { e.stopPropagation(); more = true; draw() } };
+  const open = () => { L.hidden = false; box.classList.add('open'); draw() }, close = () => { L.hidden = true; box.classList.remove('open'); more = false; typed = false };
+  box.querySelector('.cbt').onclick = e => { e.preventDefault(); if(L.hidden){ typed = false; open() } else close() };
+  inp.addEventListener('input', () => { typed = true; if(L.hidden) open(); else draw() });
+  document.addEventListener('click', e => { if(!L.hidden && !box.contains(e.target) && !L.contains(e.target)) close() });
+  return { redraw: () => { if(!L.hidden) draw() } };
+}
 async function matchForm(id){
   if(!isStaff()) { toast('운영진만 경기를 등록할 수 있습니다'); return location.replace('#/matches') }
-  const mr0 = await api('matches'), vs = mr0.venues; OPPS = mr0.opps || [];
+  const [mr0, OPS] = await Promise.all([api('matches'), apiQuiet('opps').catch(() => null)]), vs = mr0.venues; OPPS = mr0.opps || [];
+  const OPX = Array.isArray(OPS) ? OPS : [];
   const m = id ? (await api('match', { id:+id })).m : { title:'정기 경기', format:'11인제', need:11 };
   if(id && !m) return V(empty('없는 경기입니다'));
   const loc = s => { if(!s) return ''; const d = new Date(s); return new Date(d - d.getTimezoneOffset()*6e4).toISOString().slice(0,16) };
   V(`<div class="card"><div class="ct">${id ? '경기 수정' : '경기 등록'}</div>
     <label>경기 이름</label><input id="gt" value="${esc(m.title)}" placeholder="예) 정기 경기, 친선전">
-    <label>상대팀 (선택)</label><input id="go" list="ol" value="${esc(m.opponent||'')}" placeholder="예) ○○FC" autocomplete="off"><datalist id="ol">${OPPS.map(o => `<option value="${esc(o)}">`).join('')}</datalist>
+    <label>상대팀 (선택)</label>${comboHtml('go', m.opponent, '팀 이름 입력 또는 ▼ 눌러 선택')}
     <div class="hint" style="margin-top:4px">한 번 쓴 팀은 저장돼서 다음부터 목록에서 고를 수 있어요.</div>
     <label>날짜·시작 시간</label><input id="gs" type="datetime-local" value="${loc(m.starts_at)}">
     <label>경기 방식</label><select id="gf">${FORMATS.map(([f]) => `<option ${m.format==f?'selected':''}>${f}</option>`).join('')}</select>
@@ -1935,9 +1964,7 @@ async function matchForm(id){
     <label>위치 붙여넣기 <span class="sub" style="display:inline;margin:0;font-weight:400">· 위챗 위치 글</span></label>
     <div style="display:flex;gap:8px"><input id="gpaste" placeholder="예) 扬名实验学校 江苏省无锡市…" style="margin:0;flex:1" autocomplete="off"><button type="button" class="btn b-ghost sm" id="gpb" style="width:auto;margin:0;white-space:nowrap">붙여넣기</button></div>
     <div class="hint" style="margin-top:4px">위챗에서 받은 위치 글(장소 이름 + 주소)을 붙이면 구장 이름과 주소가 자동으로 들어가요.</div>
-    <label>구장 이름</label><input id="gv" list="vl" value="${esc(m.venue||'')}" placeholder="예) ○○체육공원 축구장" autocomplete="off">
-    <datalist id="vl">${vs.map(v => `<option value="${esc(v.venue)}">`).join('')}</datalist>
-    ${vs.length ? `<div class="chips" style="margin-top:6px">${vs.slice(0, 8).map(v => `<button type="button" class="chip" data-vn="${esc(v.venue)}">${esc(v.venue)}</button>`).join('')}</div>` : ''}<div class="sub" id="gvr" style="margin:4px 0 0"></div>
+    <label>구장 이름</label>${comboHtml('gv', m.venue, '구장 이름 입력 또는 ▼ 눌러 선택')}<div class="sub" id="gvr" style="margin:4px 0 0"></div>
     <label>주소 (선택)</label><input id="ga" value="${esc(m.address||'')}" placeholder="예) ○○구 ○○로 123">
     <input id="gm" type="hidden" value="${esc(m.map_url||'')}">
     ${ATTEND ? `<label>출책 마감</label><div class="chips" id="gdc"></div><input id="gd" type="datetime-local" value="${loc(m.deadline)}" style="margin-top:8px">
@@ -1980,11 +2007,16 @@ async function matchForm(id){
   $('#gpaste').addEventListener('change', () => { if($('#gpaste').value.trim()) applyPaste($('#gpaste').value) });
   $('#gpb').onclick = async () => { if($('#gpaste').value.trim()) return applyPaste($('#gpaste').value);
     try { const t = await navigator.clipboard.readText(); if(t) return applyPaste(t) } catch(_){} toast('칸을 길게 눌러 붙여넣기 하세요') };
-  let VCL = []; rpc('vc', { p_token: TOKEN, p_action: 'list', p_d: {} }).then(x => { VCL = (x && x.list) || []; vcHint() }).catch(() => {});
-  const vcHint = () => { const k = VCL.find(v => v.name == $('#gv').value.trim()), b = $('#gvr'); if(b) b.innerHTML = k ? `🏟 이 구장 사용권 <b style="color:${k.remain <= 2 ? '#B3261E' : 'var(--ink)'}">${k.remain}회 남음</b>${k.remain <= 2 ? ' · 추가 결제를 준비해 주세요' : ''}` : '' };
+  let VCL = []; rpc('vc', { p_token: TOKEN, p_action: 'list', p_d: {} }).then(x => { VCL = (x && x.list) || []; vcHint(); if(typeof vcb != 'undefined' && vcb) vcb.redraw() }).catch(() => {});
+  const vcHint = () => { const k = VCL.find(v => v.name == $('#gv').value.trim()), b = $('#gvr'); if(b) b.innerHTML = !k ? '' : !k.bought ? (k.pending ? `🏟 이 구장 사용권 결제 진행 중 (+${k.pending}회)` : '') : `🏟 이 구장 사용권 <b style="color:${k.remain <= 2 ? '#B3261E' : 'var(--ink)'}">${k.remain}회 남음</b>${k.remain <= 2 ? ' · 추가 결제를 준비해 주세요' : ''}` };
   $('#gv').onchange = e => { const v = vs.find(x => x.venue == e.target.value); if(v){ if(v.address) $('#ga').value = v.address; if(!$('#gm').value) $('#gm').value = v.map_url || '' } vcHint() };
   $('#gv').oninput = vcHint;
-  document.querySelectorAll('[data-vn]').forEach(b => b.onclick = () => { $('#gv').value = b.dataset.vn; $('#gv').onchange({ target: $('#gv') }) });
+  const md = d => { const x = new Date(d); return `${x.getMonth() + 1}/${x.getDate()}` };
+  const oppItems = () => { const seen = new Set(), L = OPX.map(o => { seen.add(o.name); return { v: o.name, sub: o.games ? `${o.games}경기${o.last ? ' · 최근 ' + md(o.last) : ''}` : (o.last ? '예정 ' + md(o.last) : '') } });
+    return L.concat(OPPS.filter(n => !seen.has(n)).map(n => ({ v: n, sub: '' }))) };
+  comboBind('go', oppItems);
+  const vcb = comboBind('gv', () => vs.map(v => { const k = VCL.find(x => x.name == v.venue); return { v: v.venue, sub: [!k ? '' : k.bought ? `사용권 ${k.remain}회` : k.pending ? '사용권 결제 중' : '', (v.address || '').split(/[\n,，]/)[0].slice(0, 18)].filter(Boolean).join(' · ') } }),
+    () => $('#gv').onchange({ target: $('#gv') }));
   $('#gb').onclick = async e => {
     const iso = v => v ? new Date(v).toISOString() : '';
     if(!$('#gs').value) return toast('날짜·시간을 입력하세요');

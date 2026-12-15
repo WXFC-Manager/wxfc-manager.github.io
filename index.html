@@ -255,7 +255,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WKFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612151704';
+const APPVER = '202612151716';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -1211,9 +1211,10 @@ async function payBox(){
   const b = $('#paybox'); if(!b || ME.role == '게스트') return; let I; try { I = await payApi('info') } catch(_){ return }
   const q = I.qr || {}, has = q.alipay || q.wechat, mine = (I.mine || [])[0], pend = mine && mine.status == '대기';
   let h = '';
-  if(has && !I.paid && !pend){
-    const tabs = [['alipay', '支付宝'], ['wechat', '위챗']].filter(([k]) => q[k]), m = +I.ym.slice(5), memo = `WKFC ${m}월 회비 ${ME.name}`;
-    h += card('💳 회비 내기', `<div style="display:flex;gap:8px;margin-bottom:10px">${[['월', `${m}월 회비 ¥${I.amount}`], ...(I.year_amount > 0 ? [['연납', `${I.ym.slice(0, 4)}년 연납 ¥${I.year_amount}`]] : [])].map(([k, t], n) => `<button class="chip${n ? '' : ' on'}" data-pk="${k}" style="${n ? '' : 'background:#191F28;color:#fff'}">${t}</button>`).join('')}</div>
+  const OP = I.opts || [];
+  if(has && OP.length && !pend){
+    const tabs = [['alipay', '支付宝'], ['wechat', '위챗']].filter(([k]) => q[k]), memo = `WKFC ${OP[0].label} ${ME.name}`;
+    h += card('💳 회비 내기', `<div class="chips" style="margin-bottom:10px">${OP.map((o, n) => `<button class="chip${n ? '' : ' on'}" data-pk="${n}" style="${n ? '' : 'background:#191F28;color:#fff'}">${esc(o.label)} ¥${o.amount}</button>`).join('')}</div>
       ${tabs.length > 1 ? `<div class="seg" style="margin-bottom:8px">${tabs.map(([k, t], n) => `<button class="${n ? '' : 'on'}" data-qt="${k}">${t}</button>`).join('')}</div>` : ''}
       <div style="text-align:center"><img id="pqr" src="${esc(q[tabs[0][0]])}" alt="회비 받는 QR" style="width:220px;max-width:80%;border-radius:12px;border:1px solid var(--line)"></div>
       <div class="hint" style="text-align:center;margin:6px 0 10px">QR을 길게 눌러 저장한 뒤 ${tabs.map(x => x[1]).join(' · ')} 스캔에서 사진으로 열어 주세요. 금액은 직접 입력해요.</div>
@@ -1225,16 +1226,16 @@ async function payBox(){
   if(mine && ['대기', '반려'].includes(mine.status) && (I.paid ? mine.status == '대기' : true)) h += `<div class="card" style="background:${mine.status == '반려' ? '#FDECEC' : '#FFF4CC'}"><b>${mine.status == '반려' ? '회비 확인 반려' : '총무 확인 대기 중'}</b><div class="sub" style="margin:2px 0 0">${mine.kind == '연납' ? mine.ym + '년 연납' : +mine.ym.slice(5) + '월'} ¥${mine.amount}${mine.reason ? ' · ' + esc(mine.reason) : ''}</div></div>`;
   if(I.can) h += '<div id="paystaff"></div>';
   b.innerHTML = h;
-  let kind = '월';
-  b.querySelectorAll('[data-pk]').forEach(x => x.onclick = () => { kind = x.dataset.pk; b.querySelectorAll('[data-pk]').forEach(y => { const on = y == x; y.classList.toggle('on', on); y.style.background = on ? '#191F28' : ''; y.style.color = on ? '#fff' : '' });
-    const m = +I.ym.slice(5); $('#pmemo').textContent = '송금 메모: ' + (kind == '연납' ? `WKFC ${I.ym.slice(0, 4)}년 연납 ${ME.name}` : `WKFC ${m}월 회비 ${ME.name}`) });
+  let sel = OP[0];
+  b.querySelectorAll('[data-pk]').forEach(x => x.onclick = () => { sel = OP[+x.dataset.pk]; b.querySelectorAll('[data-pk]').forEach(y => { const on = y == x; y.classList.toggle('on', on); y.style.background = on ? '#191F28' : ''; y.style.color = on ? '#fff' : '' });
+    $('#pmemo').textContent = '송금 메모: ' + `WKFC ${sel.label} ${ME.name}` });
   b.querySelectorAll('[data-qt]').forEach(x => x.onclick = () => { $('#pqr').src = q[x.dataset.qt]; b.querySelectorAll('[data-qt]').forEach(y => y.classList.toggle('on', y == x)) });
   if($('#pmc')) $('#pmc').onclick = () => copyText($('#pmemo').textContent.replace('송금 메모: ', ''));
   if($('#pfile')) $('#pfile').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if(!f) return; const st = $('#pstat');
     try { st.textContent = '캡처 글자를 읽는 중… (처음 한 번은 10~20초 걸려요)'; const text = await ocrText(f);
-      const want = kind == '연납' ? I.year_amount : I.amount, P = payParse(text, [want]);
+      const want = +sel.amount, P = payParse(text, [want]);
       st.textContent = '캡처를 올리는 중…'; const up = await upload(f);
-      const r = await payApi('claim', { kind, ym: I.ym, image: up.url, text, amount_read: P.amount ?? '', time_read: P.time, order_no: P.order });
+      const r = await payApi('claim', { kind: sel.kind, ym: sel.ym, image: up.url, text, amount_read: P.amount ?? '', time_read: P.time, order_no: P.order });
       const C = r.checks || {}, row = (ok, t) => `<div>${ok ? '✅' : '⚠️'} ${t}</div>`;
       await ask(r.status == '자동확인' ? '납부 처리됐어요 🎉' : '총무 확인으로 넘겼어요', { msg: (r.status == '자동확인' ? '캡처가 모두 맞아서 바로 납부 처리됐어요.' : '캡처에서 아래 항목을 확인하지 못해 총무가 직접 확인해요. 확인되면 알림이 가요.')
         + `\n\n${C.name ? '✅' : '⚠️'} 받는 사람\n${C.amount ? '✅' : '⚠️'} 금액 (읽은 금액: ${P.amount ?? '못 읽음'})\n${C.time ? '✅' : '⚠️'} 송금 시간 (최근 3일)\n${C.order ? '✅' : '⚠️'} 거래번호`, ok: '확인', one: true });

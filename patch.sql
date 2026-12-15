@@ -346,7 +346,7 @@ revoke all on function _dues_apply(dues_claims, text) from public, anon, authent
 
 create or replace function duespay(p_token text, p_action text, p_d jsonb default '{}')
 returns jsonb language plpgsql security definer set search_path=public, extensions as $$
-declare me members; can boolean; cfg jsonb; c dues_claims; amt numeric; yamt numeric; cur_ym text; t timestamptz; ok_name boolean; ok_amt boolean; ok_time boolean; ok_no boolean; txt text; nm text; to_ids bigint[];
+declare me members; can boolean; cfg jsonb; c dues_claims; amt numeric; yamt numeric; cur_ym text; nxt_ym text; opts jsonb; mo int; yr int; t timestamptz; ok_name boolean; ok_amt boolean; ok_time boolean; ok_no boolean; txt text; nm text; to_ids bigint[];
 begin
  select m.* into me from sessions s join members m on m.id = s.member_id
   where s.token::text = p_token and m.approved and s.created_at > now() - interval '180 days';
@@ -356,10 +356,22 @@ begin
  amt := coalesce((select (v->>'amount')::numeric from config where k='dues'),0);
  yamt := coalesce((select (v->>'year_amount')::numeric from config where k='dues'),0);
  cur_ym := to_char(now() at time zone 'Asia/Shanghai','YYYY-MM');
+ nxt_ym := to_char((now() at time zone 'Asia/Shanghai') + interval '1 month','YYYY-MM');
+ mo := split_part(cur_ym,'-',2)::int; yr := split_part(cur_ym,'-',1)::int;
+ -- 낼 수 있는 항목: 이번 달·다음 달 월 회비, 1~6월엔 올해 연납, 10~12월엔 내년 연납 (이미 냈거나 확인 대기 중이면 제외)
+ select coalesce(jsonb_agg(o order by n),'[]'::jsonb) into opts from (
+  select n, jsonb_build_object('kind',k,'ym',y,'amount',a,'label',l) o from (values
+   (1,'월',cur_ym,amt, mo||'월 회비'),
+   (2,'월',nxt_ym,amt, case when left(nxt_ym,4)<>left(cur_ym,4) then left(nxt_ym,4)||'년 ' else '' end||split_part(nxt_ym,'-',2)::int||'월 회비'),
+   (3,'연납',yr::text,yamt, yr||'년 연납'),
+   (4,'연납',(yr+1)::text,yamt, (yr+1)||'년 연납')) v(n,k,y,a,l)
+  where a > 0 and (n <> 3 or mo <= 6) and (n <> 4 or mo >= 10)
+   and not exists(select 1 from dues u where u.member_id=me.id and (u.ym = v.y or (v.k='월' and u.ym = left(v.y,4)) or (v.k='연납' and u.ym like v.y||'-%' and false)) and (u.status in ('납부','면제','연납')))
+   and not exists(select 1 from dues_claims z where z.member_id=me.id and (z.ym=v.y or (v.k='월' and z.ym=left(v.y,4))) and z.status in ('대기','자동확인','확인'))) q;
 
  if p_action = 'info' then
   if me.role = '게스트' then return _err('게스트는 이용할 수 없습니다'); end if;
-  return jsonb_build_object('qr', cfg - 'names', 'names', case when can then cfg->'names' end, 'can', can, 'amount', amt, 'year_amount', yamt, 'ym', cur_ym,
+  return jsonb_build_object('qr', cfg - 'names', 'names', case when can then cfg->'names' end, 'can', can, 'amount', amt, 'year_amount', yamt, 'ym', cur_ym, 'opts', opts,
    'paid', exists(select 1 from dues u where u.member_id=me.id and (u.ym=cur_ym and u.status in ('납부','면제') or u.ym=left(cur_ym,4))),
    'mine', coalesce((select jsonb_agg(jsonb_build_object('id',q.id,'ym',q.ym,'kind',q.kind,'amount',q.amount,'status',q.status,'reason',q.reason,'at',q.created_at) order by q.id desc) from (select * from dues_claims z where z.member_id=me.id order by z.id desc limit 5) q),'[]'::jsonb));
  end if;
@@ -368,8 +380,8 @@ begin
   if me.role = '게스트' then return _err('게스트는 이용할 수 없습니다'); end if;
   if coalesce(p_d->>'image','') !~ '^https://' then return _err('송금 완료 캡처를 올려 주세요'); end if;
   c.kind := case when p_d->>'kind' = '연납' then '연납' else '월' end;
-  c.ym := case when c.kind = '연납' then left(cur_ym,4) else coalesce(nullif(p_d->>'ym',''), cur_ym) end;
-  if c.ym !~ '^\d{4}(-\d{2})?$' then return _err('잘못된 달입니다'); end if;
+  c.ym := coalesce(nullif(p_d->>'ym',''), cur_ym);
+  if not exists(select 1 from jsonb_array_elements(opts) o where o->>'kind' = c.kind and o->>'ym' = c.ym) then return _err('지금 낼 수 없는 항목이에요 (이미 냈거나 확인 대기 중)'); end if;
   c.amount := case when c.kind = '연납' then yamt else amt end;
   if c.amount <= 0 then return _err('회비 금액이 아직 정해지지 않았어요. 총무에게 문의해 주세요'); end if;
   if exists(select 1 from dues_claims x where x.member_id=me.id and x.ym=c.ym and x.status in ('대기','자동확인','확인')) then return _err('이미 이 달 회비 확인 요청이 있어요'); end if;

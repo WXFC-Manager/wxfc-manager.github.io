@@ -1,4 +1,4 @@
--- 패치 (12/14 오후 이후): 평일 운동(회원 모집) + 구장 사용권 잔여 + 카풀 선착순 대기 + 회비 QR 송금·캡처 자동 확인
+-- 패치 (12/14 오후 이후): 평일 운동(회원 모집) + 구장 사용권 잔여 + 카풀 선착순 대기·게스트 카풀 + 회비 QR 송금·캡처 자동 확인
 -- 그 전 패치(추천인·연말 시상·게스트 링크 등)는 이미 적용됨. 여러 번 실행해도 안전합니다.
 -- 처음부터 새로 설치할 때는 setup.sql → setup2.sql → setup3.sql → rules.sql 순서로 실행하세요.
 -- 평일 운동(회원 모집): 회원 누구나 등록 · 갈게요/못 가요 · 모집 인원 · 시작 2시간 전 참여자 알림
@@ -179,7 +179,15 @@ end $$;
 grant execute on function vc(text,text,jsonb) to anon, authenticated;
 
 -- 카풀 선착순 대기: 만석인 차에 대기 → 자리가 나면 대기 순서대로 자동 탑승
+-- 링크로 신청한 게스트도 카풀 요청 가능(운전자가 태우기) · 게스트도 한 자리로 셈
 alter table ride_pax add column if not exists wait_ride bigint references rides(id) on delete set null;
+create table if not exists guest_regs(id bigint generated always as identity primary key, match_id bigint references matches(id) on delete cascade, name text not null, contact text, note text, cancel_key uuid default gen_random_uuid(), created_at timestamptz default now());
+alter table guest_regs add column if not exists ride_want boolean default false;
+alter table guest_regs add column if not exists pickup text default '';
+alter table guest_regs add column if not exists ride_id bigint references rides(id) on delete set null;
+create or replace function _ride_used(p_rid bigint) returns int language sql stable security definer set search_path=public as $$
+ select ((select count(*) from ride_pax where ride_id=p_rid) + (select count(*) from guest_regs where ride_id=p_rid))::int $$;
+revoke all on function _ride_used(bigint) from public, anon, authenticated;
 create or replace function _ride_fill(p_rid bigint) returns void
 language plpgsql security definer set search_path=public as $$
 declare r rides; x ride_pax; d text;
@@ -187,7 +195,7 @@ begin
  select * into r from rides where id=p_rid; if r.id is null then return; end if;
  d := (select name from members where id=r.driver_id);
  loop
-  exit when (select count(*) from ride_pax where ride_id=r.id) >= r.seats;
+  exit when _ride_used(r.id) >= r.seats;
   select * into x from ride_pax where wait_ride=r.id and ride_id is null order by at limit 1 for update;
   exit when x.member_id is null;
   update ride_pax set ride_id=r.id, wait_ride=null, at=now() where match_id=x.match_id and member_id=x.member_id;
@@ -233,10 +241,12 @@ begin
  'rides', coalesce((select jsonb_agg(jsonb_build_object('id',rd.id,'driver_id',rd.driver_id,'driver',d.name,'photo',d.photo,'model',d.car->>'model','plate',d.car->>'plate',
  'depart',rd.depart,'seats',rd.seats,'areas',rd.areas,
  'pax', coalesce((select jsonb_agg(jsonb_build_object('id',x.member_id,'name',m.name,'pickup',x.pickup) order by x.at) from ride_pax x join members m on m.id=x.member_id where x.ride_id=rd.id),'[]'::jsonb),
- 'wait', coalesce((select jsonb_agg(jsonb_build_object('id',x.member_id,'name',m.name,'pickup',x.pickup) order by x.at) from ride_pax x join members m on m.id=x.member_id where x.wait_ride=rd.id and x.ride_id is null),'[]'::jsonb)) order by rd.created_at)
+ 'wait', coalesce((select jsonb_agg(jsonb_build_object('id',x.member_id,'name',m.name,'pickup',x.pickup) order by x.at) from ride_pax x join members m on m.id=x.member_id where x.wait_ride=rd.id and x.ride_id is null),'[]'::jsonb),
+ 'gpax', coalesce((select jsonb_agg(jsonb_build_object('gid',g.id,'name',g.name,'pickup',g.pickup,'contact',case when rd.driver_id=me.id or me.role in ('회장','부회장','총무','감독','코치') then g.contact end) order by g.id) from guest_regs g where g.ride_id=rd.id),'[]'::jsonb)) order by rd.created_at)
  from rides rd join members d on d.id=rd.driver_id where rd.match_id=mid),'[]'::jsonb),
  'reqs', coalesce((select jsonb_agg(jsonb_build_object('id',x.member_id,'name',m.name,'pickup',x.pickup) order by x.at)
  from ride_pax x join members m on m.id=x.member_id where x.match_id=mid and x.ride_id is null and x.wait_ride is null),'[]'::jsonb),
+ 'greqs', coalesce((select jsonb_agg(jsonb_build_object('gid',g.id,'name',g.name,'pickup',g.pickup,'at',g.created_at) order by g.created_at) from guest_regs g where g.match_id=mid and g.ride_want and g.ride_id is null),'[]'::jsonb),
  'car', me.car, 'pickup', coalesce(me.pickup,''),
  'going', exists(select 1 from attends a where a.match_id=mid and a.member_id=me.id and a.status='참석'));
  end if;
@@ -252,7 +262,7 @@ begin
  values(mid, me.id, left(trim(coalesce(p_d->>'depart','')),20), n,
  coalesce((select jsonb_agg(left(trim(a#>>'{}'),30)) from jsonb_array_elements(coalesce(p_d->'areas', me.car->'areas', '[]')) a where trim(a#>>'{}') <> ''),'[]'::jsonb))
  on conflict(match_id, driver_id) do update set depart=excluded.depart, seats=excluded.seats, areas=excluded.areas;
- if (select count(*) from ride_pax x join rides rd on rd.id=x.ride_id where rd.match_id=mid and rd.driver_id=me.id) > n then return _err('이미 탄 사람이 더 많아요. 먼저 내리기를 해 주세요'); end if;
+ if (select _ride_used(id) from rides where match_id=mid and driver_id=me.id) > n then return _err('이미 탄 사람이 더 많아요. 먼저 내리기를 해 주세요'); end if;
  perform _ride_fill(id) from rides where match_id=mid and driver_id=me.id;
  return jsonb_build_object('ok',true);
  elsif p_action = 'close' then
@@ -272,7 +282,7 @@ begin
  if rid is not null then
  select * into r from rides where id=rid and match_id=mid for update;
  if r.id is null then return _err('운행이 취소된 차입니다'); end if;
- if old is distinct from rid and (select count(*) from ride_pax where ride_id=rid and member_id<>me.id) >= r.seats then
+ if old is distinct from rid and _ride_used(rid) - (select count(*) from ride_pax where ride_id=rid and member_id=me.id) >= r.seats then
   if not coalesce((p_d->>'wait')::boolean,false) then return _err('자리가 다 찼어요 · 대기 신청을 해 주세요'); end if;
   w := true;
  end if;
@@ -293,18 +303,26 @@ begin
  delete from ride_pax where match_id=mid and member_id=me.id;
  if who is not null then perform _notify(array[who], '카풀 하차', me.name||'님이 탑승을 취소했어요', '#/match/'||mid); perform _ride_fill(old); end if;
  return jsonb_build_object('ok',true);
- elsif p_action in ('kick','pick') then
+ elsif p_action in ('kick','pick','gpick','gdrop') then
  -- 운전자: 탑승자 내리기(픽업 요청으로 되돌림) / 픽업 요청자 태우기
  select * into r from rides where match_id=mid and driver_id=me.id for update;
  if r.id is null then return _err('먼저 이번 경기 운행을 켜 주세요'); end if;
- who := (p_d->>'member_id')::bigint;
- if p_action = 'kick' then
+ who := nullif(p_d->>'member_id','')::bigint;
+ if p_action = 'gpick' then
+  if _ride_used(r.id) >= r.seats then return _err('자리가 다 찼어요'); end if;
+  update guest_regs set ride_id=r.id where id=(p_d->>'gid')::bigint and match_id=mid and ride_want and ride_id is null;
+  if not found then return _err('이미 다른 차에 배정된 게스트예요'); end if;
+  return jsonb_build_object('ok',true,'contact',(select contact from guest_regs where id=(p_d->>'gid')::bigint));
+ elsif p_action = 'gdrop' then
+  update guest_regs set ride_id=null where id=(p_d->>'gid')::bigint and ride_id=r.id;
+  perform _ride_fill(r.id); return jsonb_build_object('ok',true);
+ elsif p_action = 'kick' then
  t := left(trim(coalesce(p_d->>'reason','')),80);
  if t = '' then return _err('내리는 사유를 적어 주세요'); end if;
  update ride_pax set ride_id=null, wait_ride=null where match_id=mid and member_id=who and ride_id=r.id;
  if found then perform _notify(array[who], '카풀 하차', me.name||'님 차에서 내려졌어요 · 사유: '||t||' · 다른 차를 골라 주세요', '#/match/'||mid); perform _ride_fill(r.id); end if;
  else
- if (select count(*) from ride_pax where ride_id=r.id) >= r.seats then return _err('자리가 다 찼어요'); end if;
+ if _ride_used(r.id) >= r.seats then return _err('자리가 다 찼어요'); end if;
  update ride_pax set ride_id=r.id, at=now() where match_id=mid and member_id=who and ride_id is null and wait_ride is null;
  if not found then return _err('이미 다른 차에 탔어요'); end if;
  perform _notify(array[who], '카풀 확정', me.name||'님 차로 픽업해요'||case when r.depart<>'' then ' · '||r.depart||' 출발' else '' end, '#/match/'||mid);
@@ -437,5 +455,141 @@ begin
  return _err('알 수 없는 요청');
 end $$;
 grant execute on function duespay(text,text,jsonb) to anon, authenticated;
+
+-- 게스트 신청 화면: 카풀 요청·배정 표시
+-- 공개용(로그인 없음): 링크 키로만 접근
+create or replace function guest_pub(p_action text, p_d jsonb default '{}')
+returns jsonb language plpgsql security definer set search_path=public, extensions as $$
+declare m matches; g guest_regs; k text := coalesce(p_d->>'key',''); mid bigint; nm text; ct text; nt text; rw boolean; pu text; old bigint;
+begin
+ if k !~ '^\d{1,12}-[a-z0-9]{10,40}$' then return jsonb_build_object('err','잘못된 링크입니다'); end if;
+ mid := split_part(k,'-',1)::bigint;
+ select * into m from matches where id = mid and guest_key = split_part(k,'-',2);
+ if m.id is null then return jsonb_build_object('err','없거나 닫힌 링크입니다'); end if;
+ if p_action = 'get' then
+  return jsonb_build_object('m', jsonb_build_object('title',m.title,'opponent',m.opponent,'starts_at',m.starts_at,'venue',m.venue,'address',m.address,
+    'format',m.format,'canceled',coalesce(m.canceled,false),'deadline',coalesce(m.deadline,m.starts_at),'open', now() < coalesce(m.deadline,m.starts_at) and not coalesce(m.canceled,false)),
+   'yes', (select count(*) from attends where match_id=m.id and status='참석'),
+   'guests', (select coalesce(sum(jsonb_array_length(coalesce(guests,'[]'))),0) from attends where match_id=m.id and status='참석') + (select count(*) from guest_regs where match_id=m.id),
+   'mine', coalesce((select jsonb_agg(jsonb_build_object('name',gr.name,'ck',gr.cancel_key,'ride_want',gr.ride_want,'pickup',gr.pickup,
+     'ride', case when gr.ride_id is not null then (select jsonb_build_object('driver',d.name,'depart',rd.depart,'model',d.car->>'model') from rides rd join members d on d.id=rd.driver_id where rd.id=gr.ride_id) end)) from guest_regs gr where gr.match_id=m.id
+     and gr.cancel_key::text in (select jsonb_array_elements_text(case when jsonb_typeof(p_d->'cks')='array' then p_d->'cks' else '[]' end))),'[]'::jsonb));
+ end if;
+ if p_action = 'join' then
+  if coalesce(m.canceled,false) then return jsonb_build_object('err','취소된 경기입니다'); end if;
+  if now() >= coalesce(m.deadline,m.starts_at) then return jsonb_build_object('err','신청이 마감되었습니다'); end if;
+  nm := trim(coalesce(p_d->>'name','')); ct := trim(coalesce(p_d->>'contact','')); nt := left(trim(coalesce(p_d->>'note','')),40);
+  rw := coalesce((p_d->>'ride_want')::boolean,false); pu := left(trim(coalesce(p_d->>'pickup','')),80);
+  if rw and pu = '' then return jsonb_build_object('err','카풀이 필요하면 픽업 위치를 적어 주세요'); end if;
+  if length(nm) not between 1 and 20 then return jsonb_build_object('err','이름을 1~20자로 적어 주세요'); end if;
+  if length(ct) not between 2 and 40 then return jsonb_build_object('err','위챗 ID나 전화번호를 적어 주세요'); end if;
+  if (select count(*) from guest_regs where match_id=m.id) >= 30 then return jsonb_build_object('err','신청 인원이 가득 찼습니다'); end if;
+  select * into g from guest_regs where match_id=m.id and lower(contact)=lower(ct);
+  if g.id is not null then old := g.ride_id;
+   update guest_regs set name=nm, note=nt, ride_want=rw, pickup=pu, ride_id=case when rw then ride_id end where id=g.id returning * into g;
+   if old is not null and g.ride_id is null then perform _ride_fill(old); end if;
+  else insert into guest_regs(match_id,name,contact,note,ride_want,pickup) values(m.id,nm,ct,nt,rw,pu) returning * into g;
+   perform _notify(_ids(array['회장','부회장','총무','감독','코치']), '🙋 게스트 신청: '||nm,
+    to_char(m.starts_at at time zone 'Asia/Shanghai','MM/DD HH24:MI')||' '||coalesce(m.title,'')||case when nt<>'' then ' · '||nt else '' end, '#/match/'||m.id);
+  end if;
+  if rw and g.ride_id is null then perform _notify(array(select driver_id from rides where match_id=m.id), '🚗 게스트 카풀 요청: '||nm, '픽업: '||pu||' · 자리가 있으면 태우기를 눌러 주세요', '#/match/'||m.id); end if;
+  return jsonb_build_object('ok',true,'ck',g.cancel_key,'name',g.name);
+ end if;
+ if p_action = 'cancel' then
+  delete from guest_regs where match_id=m.id and cancel_key::text = p_d->>'ck' returning * into g;
+  if g.id is null then return jsonb_build_object('err','이미 취소되었습니다'); end if;
+  if g.ride_id is not null then perform _ride_fill(g.ride_id);
+   perform _notify(array(select driver_id from rides where id=g.ride_id), '게스트 카풀 취소: '||g.name, '게스트가 참가 신청을 취소했어요', '#/match/'||m.id); end if;
+  perform _notify(_ids(array['회장','부회장','총무','감독','코치']), '게스트 신청 취소: '||g.name, to_char(m.starts_at at time zone 'Asia/Shanghai','MM/DD HH24:MI')||' '||coalesce(m.title,''), '#/match/'||m.id);
+  return jsonb_build_object('ok',true);
+ end if;
+ return jsonb_build_object('err','알 수 없는 요청');
+end $$;
+grant execute on function guest_pub(text,jsonb) to anon, authenticated;
+
+-- 연말 시상: 카풀왕 집계에 게스트 탑승 포함
+create or replace function awards(p_token text, p_action text, p_d jsonb default '{}')
+returns jsonb language plpgsql security definer set search_path=public, extensions as $$
+declare me members; staff boolean; m matches; y int; c awards_cfg; att boolean; res jsonb; ys timestamptz; ye timestamptz;
+begin
+ select x.* into me from sessions s join members x on x.id = s.member_id
+  where s.token::text = p_token and x.approved and s.created_at > now() - interval '180 days';
+ if me.id is null then return jsonb_build_object('err','다시 로그인해 주세요','auth',true); end if;
+ staff := me.role in ('회장','부회장','총무','감독','코치') or coalesce(me.dev,false);
+
+ if p_action in ('mvpGet','mvpVote') then
+  select * into m from matches where id=(p_d->>'id')::bigint;
+  if m.id is null or coalesce(m.canceled,false) or now() < m.starts_at then return jsonb_build_object('none',true); end if;
+  att := exists(select 1 from attends where match_id=m.id and member_id=me.id and status='참석');
+  if p_action = 'mvpVote' then
+   if now() > m.starts_at + interval '48 hours' then return _err('투표가 마감되었습니다'); end if;
+   if not att then return _err('이 경기 참석자만 투표할 수 있습니다'); end if;
+   if (p_d->>'target')::bigint = me.id then return _err('본인에게는 투표할 수 없습니다'); end if;
+   if not exists(select 1 from attends where match_id=m.id and member_id=(p_d->>'target')::bigint and status='참석') then return _err('참석자 중에서 골라 주세요'); end if;
+   insert into mvp_votes(match_id,voter_id,target_id) values(m.id, me.id, (p_d->>'target')::bigint)
+    on conflict(match_id,voter_id) do update set target_id=excluded.target_id, at=now();
+  end if;
+  return jsonb_build_object('closes', m.starts_at + interval '48 hours', 'closed', now() > m.starts_at + interval '48 hours', 'can', att,
+   'mine', (select target_id from mvp_votes where match_id=m.id and voter_id=me.id),
+   'n', (select count(*) from mvp_votes where match_id=m.id),
+   'cands', coalesce((select jsonb_agg(jsonb_build_object('id',a.member_id,'name',x.name) order by x.name) from attends a join members x on x.id=a.member_id
+     where a.match_id=m.id and a.status='참석' and a.member_id <> me.id),'[]'::jsonb),
+   'result', case when now() > m.starts_at + interval '48 hours' then coalesce((select jsonb_agg(jsonb_build_object('name',x.name,'v',t.v) order by t.v desc, x.name)
+     from (select target_id, count(*) v from mvp_votes where match_id=m.id group by 1 order by 2 desc limit 3) t join members x on x.id=t.target_id),'[]'::jsonb) end);
+ end if;
+
+ y := coalesce(nullif(p_d->>'year','')::int, extract(year from now() at time zone 'Asia/Shanghai')::int);
+ select * into c from awards_cfg where year=y;
+
+ if p_action = 'state' then  -- 홈 배너용: 공개된 올해/작년 시상
+  return jsonb_build_object('open', (select max(year) from awards_cfg where opened and opened_at > now() - interval '60 days'),
+   'years', coalesce((select jsonb_agg(year) from awards_cfg where opened),'[]'::jsonb));
+ end if;
+ if p_action in ('open','close') then
+  if not staff then return _err('운영진만 할 수 있습니다'); end if;
+  insert into awards_cfg(year) values(y) on conflict do nothing;
+  update awards_cfg set opened = (p_action='open'), opened_at = case when p_action='open' then now() end, opened_by = me.name where year=y;
+  if p_action = 'open' then perform _notify(_ids(null), '🏆 '||y||' W.K.S.C 연말 시상 발표', '올해의 MVP·출석왕·카풀왕 등 수상자를 확인해 보세요', '#/awards/'||y); end if;
+  return jsonb_build_object('ok',true);
+ end if;
+ if p_action = 'manual' then
+  if not staff then return _err('운영진만 할 수 있습니다'); end if;
+  if jsonb_typeof(p_d->'list') <> 'array' or jsonb_array_length(p_d->'list') > 6 then return _err('잘못된 입력'); end if;
+  insert into awards_cfg(year, manual) values(y, p_d->'list') on conflict(year) do update set manual = excluded.manual;
+  return jsonb_build_object('ok',true);
+ end if;
+ if p_action <> 'get' then return _err('알 수 없는 요청'); end if;
+ if not coalesce(c.opened,false) and not staff then return jsonb_build_object('hidden',true); end if;
+
+ ys := make_timestamptz(y,1,1,0,0,0,'Asia/Shanghai'); ye := make_timestamptz(y+1,1,1,0,0,0,'Asia/Shanghai');
+ with mm as (select id, starts_at from matches where starts_at >= ys and starts_at < ye and starts_at < now() and not coalesce(canceled,false)),
+ mem as (select id, name, joined_on from members where approved and left_at is null and not coalesce(dev,false)),
+ st0 as (select x.id, x.name, x.joined_on,
+   (select count(*) from mm where x.joined_on is null or mm.starts_at >= x.joined_on) total0,
+   (select count(*) from attends a join mm on mm.id=a.match_id where a.member_id=x.id and a.status='참석') yes,
+   (select coalesce(sum(jsonb_array_length(coalesce(a.guests,'[]'))),0) from attends a join mm on mm.id=a.match_id where a.member_id=x.id and a.status='참석') gst,
+   (select count(*) from rides r join mm on mm.id=r.match_id where r.driver_id=x.id) drv,
+   (select count(*) from ride_pax p join rides r on r.id=p.ride_id join mm on mm.id=r.match_id where r.driver_id=x.id)
+    + (select count(*) from guest_regs g join rides r on r.id=g.ride_id join mm on mm.id=r.match_id where r.driver_id=x.id) pax
+  from mem x),
+ st as (select st0.*, greatest(total0, yes) total from st0),
+ win as (select v.target_id id, count(*) wins from (select match_id, target_id, count(*) n, rank() over (partition by match_id order by count(*) desc) rk
+   from mvp_votes v join mm on mm.id=v.match_id where mm.starts_at < now() - interval '48 hours' group by 1,2) v where rk=1 group by 1)
+ select jsonb_build_object(
+  'mvp', coalesce((select jsonb_agg(jsonb_build_object('name',st.name,'v',w.wins,'s','경기 MVP '||w.wins||'회') order by w.wins desc, st.yes desc) from (select * from win order by wins desc limit 3) w join st on st.id=w.id),'[]'),
+  'attend', coalesce((select jsonb_agg(jsonb_build_object('name',name,'v',yes,'s',yes||'경기 · 출석률 '||round(yes*100.0/greatest(total,1))||'%') order by yes desc, yes*1.0/greatest(total,1) desc)
+    from (select * from st where yes > 0 order by yes desc, yes*1.0/greatest(total,1) desc limit 3) t),'[]'),
+  'carpool', coalesce((select jsonb_agg(jsonb_build_object('name',name,'v',drv,'s','운행 '||drv||'회 · '||pax||'명 태움') order by drv desc, pax desc)
+    from (select * from st where drv > 0 order by drv desc, pax desc limit 3) t),'[]'),
+  'rookie', coalesce((select jsonb_agg(jsonb_build_object('name',name,'v',yes,'s',to_char(joined_on,'FMMM')||'월 가입 · '||yes||'경기 출석') order by yes desc)
+    from (select * from st where joined_on >= make_date(y,1,1) and joined_on < make_date(y+1,1,1) and yes > 0 order by yes desc limit 3) t),'[]'),
+  'guest', coalesce((select jsonb_agg(jsonb_build_object('name',name,'v',gst,'s','게스트 '||gst||'명') order by gst desc)
+    from (select * from st where gst > 0 order by gst desc limit 3) t),'[]'),
+  'perfect', coalesce((select jsonb_agg(name order by name) from st where total >= 3 and yes >= total),'[]'),
+  'matches', (select count(*) from mm)) into res;
+ return res || jsonb_build_object('year', y, 'opened', coalesce(c.opened,false), 'opened_at', c.opened_at, 'opened_by', c.opened_by,
+   'manual', coalesce(c.manual,'[]'::jsonb), 'staff', staff);
+end $$;
+grant execute on function awards(text,text,jsonb) to anon, authenticated;
 
 select '설치 완료' as result;

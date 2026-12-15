@@ -106,7 +106,7 @@ create index if not exists guest_regs_match on guest_regs(match_id);
 -- 공개용(로그인 없음): 링크 키로만 접근
 create or replace function guest_pub(p_action text, p_d jsonb default '{}')
 returns jsonb language plpgsql security definer set search_path=public, extensions as $$
-declare m matches; g guest_regs; k text := coalesce(p_d->>'key',''); mid bigint; nm text; ct text; nt text;
+declare m matches; g guest_regs; k text := coalesce(p_d->>'key',''); mid bigint; nm text; ct text; nt text; rw boolean; pu text; old bigint;
 begin
  if k !~ '^\d{1,12}-[a-z0-9]{10,40}$' then return jsonb_build_object('err','잘못된 링크입니다'); end if;
  mid := split_part(k,'-',1)::bigint;
@@ -117,27 +117,35 @@ begin
     'format',m.format,'canceled',coalesce(m.canceled,false),'deadline',coalesce(m.deadline,m.starts_at),'open', now() < coalesce(m.deadline,m.starts_at) and not coalesce(m.canceled,false)),
    'yes', (select count(*) from attends where match_id=m.id and status='참석'),
    'guests', (select coalesce(sum(jsonb_array_length(coalesce(guests,'[]'))),0) from attends where match_id=m.id and status='참석') + (select count(*) from guest_regs where match_id=m.id),
-   'mine', coalesce((select jsonb_agg(jsonb_build_object('name',name,'ck',cancel_key)) from guest_regs where match_id=m.id
-     and cancel_key::text in (select jsonb_array_elements_text(case when jsonb_typeof(p_d->'cks')='array' then p_d->'cks' else '[]' end))),'[]'::jsonb));
+   'mine', coalesce((select jsonb_agg(jsonb_build_object('name',gr.name,'ck',gr.cancel_key,'ride_want',gr.ride_want,'pickup',gr.pickup,
+     'ride', case when gr.ride_id is not null then (select jsonb_build_object('driver',d.name,'depart',rd.depart,'model',d.car->>'model') from rides rd join members d on d.id=rd.driver_id where rd.id=gr.ride_id) end)) from guest_regs gr where gr.match_id=m.id
+     and gr.cancel_key::text in (select jsonb_array_elements_text(case when jsonb_typeof(p_d->'cks')='array' then p_d->'cks' else '[]' end))),'[]'::jsonb));
  end if;
  if p_action = 'join' then
   if coalesce(m.canceled,false) then return jsonb_build_object('err','취소된 경기입니다'); end if;
   if now() >= coalesce(m.deadline,m.starts_at) then return jsonb_build_object('err','신청이 마감되었습니다'); end if;
   nm := trim(coalesce(p_d->>'name','')); ct := trim(coalesce(p_d->>'contact','')); nt := left(trim(coalesce(p_d->>'note','')),40);
+  rw := coalesce((p_d->>'ride_want')::boolean,false); pu := left(trim(coalesce(p_d->>'pickup','')),80);
+  if rw and pu = '' then return jsonb_build_object('err','카풀이 필요하면 픽업 위치를 적어 주세요'); end if;
   if length(nm) not between 1 and 20 then return jsonb_build_object('err','이름을 1~20자로 적어 주세요'); end if;
   if length(ct) not between 2 and 40 then return jsonb_build_object('err','위챗 ID나 전화번호를 적어 주세요'); end if;
   if (select count(*) from guest_regs where match_id=m.id) >= 30 then return jsonb_build_object('err','신청 인원이 가득 찼습니다'); end if;
   select * into g from guest_regs where match_id=m.id and lower(contact)=lower(ct);
-  if g.id is not null then update guest_regs set name=nm, note=nt where id=g.id returning * into g;
-  else insert into guest_regs(match_id,name,contact,note) values(m.id,nm,ct,nt) returning * into g;
+  if g.id is not null then old := g.ride_id;
+   update guest_regs set name=nm, note=nt, ride_want=rw, pickup=pu, ride_id=case when rw then ride_id end where id=g.id returning * into g;
+   if old is not null and g.ride_id is null then perform _ride_fill(old); end if;
+  else insert into guest_regs(match_id,name,contact,note,ride_want,pickup) values(m.id,nm,ct,nt,rw,pu) returning * into g;
    perform _notify(_ids(array['회장','부회장','총무','감독','코치']), '🙋 게스트 신청: '||nm,
     to_char(m.starts_at at time zone 'Asia/Shanghai','MM/DD HH24:MI')||' '||coalesce(m.title,'')||case when nt<>'' then ' · '||nt else '' end, '#/match/'||m.id);
   end if;
+  if rw and g.ride_id is null then perform _notify(array(select driver_id from rides where match_id=m.id), '🚗 게스트 카풀 요청: '||nm, '픽업: '||pu||' · 자리가 있으면 태우기를 눌러 주세요', '#/match/'||m.id); end if;
   return jsonb_build_object('ok',true,'ck',g.cancel_key,'name',g.name);
  end if;
  if p_action = 'cancel' then
   delete from guest_regs where match_id=m.id and cancel_key::text = p_d->>'ck' returning * into g;
   if g.id is null then return jsonb_build_object('err','이미 취소되었습니다'); end if;
+  if g.ride_id is not null then perform _ride_fill(g.ride_id);
+   perform _notify(array(select driver_id from rides where id=g.ride_id), '게스트 카풀 취소: '||g.name, '게스트가 참가 신청을 취소했어요', '#/match/'||m.id); end if;
   perform _notify(_ids(array['회장','부회장','총무','감독','코치']), '게스트 신청 취소: '||g.name, to_char(m.starts_at at time zone 'Asia/Shanghai','MM/DD HH24:MI')||' '||coalesce(m.title,''), '#/match/'||m.id);
   return jsonb_build_object('ok',true);
  end if;
@@ -247,7 +255,8 @@ begin
    (select count(*) from attends a join mm on mm.id=a.match_id where a.member_id=x.id and a.status='참석') yes,
    (select coalesce(sum(jsonb_array_length(coalesce(a.guests,'[]'))),0) from attends a join mm on mm.id=a.match_id where a.member_id=x.id and a.status='참석') gst,
    (select count(*) from rides r join mm on mm.id=r.match_id where r.driver_id=x.id) drv,
-   (select count(*) from ride_pax p join rides r on r.id=p.ride_id join mm on mm.id=r.match_id where r.driver_id=x.id) pax
+   (select count(*) from ride_pax p join rides r on r.id=p.ride_id join mm on mm.id=r.match_id where r.driver_id=x.id)
+    + (select count(*) from guest_regs g join rides r on r.id=g.ride_id join mm on mm.id=r.match_id where r.driver_id=x.id) pax
   from mem x),
  st as (select st0.*, greatest(total0, yes) total from st0),
  win as (select v.target_id id, count(*) wins from (select match_id, target_id, count(*) n, rank() over (partition by match_id order by count(*) desc) rk

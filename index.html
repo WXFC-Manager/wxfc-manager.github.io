@@ -255,7 +255,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WKFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612151947';
+const APPVER = '202612151955';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -995,11 +995,11 @@ async function duesPage(){
       <label>연납 기한 (선택)</label><input id="dl" type="date" value="${esc(r.year_deadline || '')}">
       <button class="btn sm" id="ds">설정 저장</button>
       <div class="hint" style="margin-top:8px">아래에서 '납부'로 바꾸면 수입(회비)으로 자동 등록되어 잔액·결산에 반영됩니다. '연납'을 고르면 연회비가 한 번 등록되고 그해 모든 달이 납부로 표시됩니다. '미납'으로 되돌리면 자동으로 빠집니다.</div>`) : ''}
-    ${(r.pauses.length || r.list.some(x => x.exempt)) ? card('일시중단 · 면제 대상', r.list.filter(x => x.exempt).map(x => `<div class="it"><div class="grow">${esc(x.name)}<div class="sub">회비 면제 대상${x.note ? ' · ' + esc(x.note) : ''}</div></div></div>`).join('')
+    ${(r.pauses.length || r.list.some(x => x.exempt || x.status == '면제대상')) ? card('일시중단 · 면제 대상', r.list.filter(x => x.exempt || x.status == '면제대상').map(x => `<div class="it"><div class="grow">${esc(x.name)}<div class="sub">회비 면제 대상${x.role == '총무' ? ' · 총무' : ''}${x.note ? ' · ' + esc(x.note) : ''}</div></div></div>`).join('')
       + r.pauses.map(z => `<div class="it"><div class="grow">${esc(z.name)}<div class="sub">${ymL(z.from)} ~ ${ymL(z.to)} 일시중단${z.reason ? ' · ' + esc(z.reason) : ''}</div></div></div>`).join('')) : ''}
     ${card('회원별 납부', r.list.map(x => { const st = x.status, lbl = DL[st] || st;
       const sub = st == '연납' ? `연회비 완납 ${yen(x.amount)} · ${fdt(x.at)}` : st == '납부' ? `${yen(x.amount)} · ${fdt(x.at)} · ${esc(x.by || '')}` : st == '면제' ? '이번 달만 면제'
-        : st == '면제대상' ? `회비 면제 대상${x.note ? ' · ' + esc(x.note) : ''}` : st == '일시중단' ? (x.pause ? `${ymL(x.pause.from)} ~ ${ymL(x.pause.to)} 일시중단${x.pause.reason ? ' · ' + esc(x.pause.reason) : ''}` : '이번 달 일시중단') : '아직 납부 안 함';
+        : st == '면제대상' ? `회비 면제 대상${x.role == '총무' ? ' · 총무' : ''}${x.note ? ' · ' + esc(x.note) : ''}` : st == '일시중단' ? (x.pause ? `${ymL(x.pause.from)} ~ ${ymL(x.pause.to)} 일시중단${x.pause.reason ? ' · ' + esc(x.pause.reason) : ''}` : '이번 달 일시중단') : '아직 납부 안 함';
       const opts = ['미납','납부','면제', ...(r.year_amount > 0 || st == '연납' ? ['연납'] : [])];
       return `<div class="it"><div class="grow">${esc(x.name)}<div class="sub">${sub}</div></div>
       ${can ? `<div class="row" style="flex-wrap:nowrap"><select style="width:auto;margin:0;padding:7px 8px" onchange="setDue(${x.id},this.value,'${st}')">${opts.includes(st) ? '' : `<option selected disabled value="">${lbl}</option>`}${opts.map(o => `<option value="${o}" ${st == o ? 'selected' : ''}>${DL[o] || o}</option>`).join('')}</select><button class="btn b-ghost sm" onclick="duesMore(${x.id})">⋯</button></div>`
@@ -1224,7 +1224,7 @@ async function payBox(){
   const q = I.qr || {}, has = q.alipay || q.wechat, mine = (I.mine || [])[0], pend = mine && mine.status == '대기';
   let h = '';
   const OP = I.opts || [];
-  if(has && OP.length && !pend){
+  if(has && OP.length && !pend && !I.exempt){
     const tabs = [['alipay', '支付宝'], ['wechat', '위챗']].filter(([k]) => q[k]), memo = `WKFC ${OP[0].label} ${ME.name}`;
     h += card('💳 회비 내기', `<div class="chips" style="margin-bottom:10px">${OP.map((o, n) => `<button class="chip${n ? '' : ' on'}" data-pk="${n}" style="${n ? '' : 'background:#191F28;color:#fff'}">${esc(o.label)} ¥${o.amount}</button>`).join('')}</div>
       ${tabs.length > 1 ? `<div class="seg" style="margin-bottom:8px">${tabs.map(([k, t], n) => `<button class="${n ? '' : 'on'}" data-qt="${k}">${t}</button>`).join('')}</div>` : ''}

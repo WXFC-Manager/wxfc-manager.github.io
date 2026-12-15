@@ -576,7 +576,7 @@ begin
 
  if p_action = 'info' then
   if me.role = '게스트' then return _err('게스트는 이용할 수 없습니다'); end if;
-  return jsonb_build_object('qr', cfg - 'names', 'names', case when can then cfg->'names' end, 'can', can, 'amount', amt, 'year_amount', yamt, 'ym', cur_ym, 'opts', opts,
+  return jsonb_build_object('exempt', _due(me.id, cur_ym) = '면제대상', 'qr', cfg - 'names', 'names', case when can then cfg->'names' end, 'can', can, 'amount', amt, 'year_amount', yamt, 'ym', cur_ym, 'opts', opts,
    'paid', exists(select 1 from dues u where u.member_id=me.id and (u.ym=cur_ym and u.status in ('납부','면제') or u.ym=left(cur_ym,4))),
    'mine', coalesce((select jsonb_agg(jsonb_build_object('id',q.id,'ym',q.ym,'kind',q.kind,'amount',q.amount,'status',q.status,'reason',q.reason,'at',q.created_at) order by q.id desc) from (select * from dues_claims z where z.member_id=me.id order by z.id desc limit 5) q),'[]'::jsonb));
  end if;
@@ -584,6 +584,7 @@ begin
  if p_action = 'claim' then
   if me.role = '게스트' then return _err('게스트는 이용할 수 없습니다'); end if;
   if coalesce(p_d->>'image','') !~ '^https://' then return _err('송금 완료 캡처를 올려 주세요'); end if;
+  if _due(me.id, cur_ym) = '면제대상' then return _err('회비 면제 대상이에요'); end if;
   c.kind := case when p_d->>'kind' = '연납' then '연납' else '월' end;
   c.ym := coalesce(nullif(p_d->>'ym',''), cur_ym);
   if not exists(select 1 from jsonb_array_elements(opts) o where o->>'kind' = c.kind and o->>'ym' = c.ym) then return _err('지금 낼 수 없는 항목이에요 (이미 냈거나 확인 대기 중)'); end if;

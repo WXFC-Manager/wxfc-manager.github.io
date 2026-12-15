@@ -1,4 +1,4 @@
--- 패치 (12/14 오후 이후): 평일 운동(회원 모집) + 구장 사용권 잔여 + 카풀 선착순 대기·게스트 카풀 + 회비 QR 송금·캡처 자동 확인
+-- 패치 (12/14 오후 이후): 평일 운동… + 구장 사용권 잔여 + 카풀 선착순 대기·게스트 카풀 + 회비 QR 송금·캡처 자동 확인 + 회비 정상 운영(총무만 면제)
 -- 그 전 패치(추천인·연말 시상·게스트 링크 등)는 이미 적용됨. 여러 번 실행해도 안전합니다.
 -- 처음부터 새로 설치할 때는 setup.sql → setup2.sql → setup3.sql → rules.sql 순서로 실행하세요.
 -- 평일 운동(회원 모집): 회원 누구나 등록 · 갈게요/못 가요 · 모집 인원 · 시작 2시간 전 참여자 알림
@@ -389,7 +389,7 @@ begin
 
  if p_action = 'info' then
   if me.role = '게스트' then return _err('게스트는 이용할 수 없습니다'); end if;
-  return jsonb_build_object('qr', cfg - 'names', 'names', case when can then cfg->'names' end, 'can', can, 'amount', amt, 'year_amount', yamt, 'ym', cur_ym, 'opts', opts,
+  return jsonb_build_object('exempt', _due(me.id, cur_ym) = '면제대상', 'qr', cfg - 'names', 'names', case when can then cfg->'names' end, 'can', can, 'amount', amt, 'year_amount', yamt, 'ym', cur_ym, 'opts', opts,
    'paid', exists(select 1 from dues u where u.member_id=me.id and (u.ym=cur_ym and u.status in ('납부','면제') or u.ym=left(cur_ym,4))),
    'mine', coalesce((select jsonb_agg(jsonb_build_object('id',q.id,'ym',q.ym,'kind',q.kind,'amount',q.amount,'status',q.status,'reason',q.reason,'at',q.created_at) order by q.id desc) from (select * from dues_claims z where z.member_id=me.id order by z.id desc limit 5) q),'[]'::jsonb));
  end if;
@@ -397,6 +397,7 @@ begin
  if p_action = 'claim' then
   if me.role = '게스트' then return _err('게스트는 이용할 수 없습니다'); end if;
   if coalesce(p_d->>'image','') !~ '^https://' then return _err('송금 완료 캡처를 올려 주세요'); end if;
+  if _due(me.id, cur_ym) = '면제대상' then return _err('회비 면제 대상이에요'); end if;
   c.kind := case when p_d->>'kind' = '연납' then '연납' else '월' end;
   c.ym := coalesce(nullif(p_d->>'ym',''), cur_ym);
   if not exists(select 1 from jsonb_array_elements(opts) o where o->>'kind' = c.kind and o->>'ym' = c.ym) then return _err('지금 낼 수 없는 항목이에요 (이미 냈거나 확인 대기 중)'); end if;
@@ -592,4 +593,20 @@ begin
 end $$;
 grant execute on function awards(text,text,jsonb) to anon, authenticated;
 
+
+-- ===== 회비 정상 운영 (12/15): 총무만 면제, 나머지 회원 모두 회비 대상, 12월부터 회비 관리 시작 =====
+create or replace function _due(mid bigint, p_ym text) returns text language sql stable security definer set search_path=public as $$
+ select case
+ when coalesce((select dev from members where id=mid), false) then '해당없음'
+ when exists(select 1 from dues d where d.member_id=mid and d.ym=left(p_ym,4) and d.status='연납') then '연납'
+ when exists(select 1 from dues d where d.member_id=mid and d.ym=p_ym) then (select d.status from dues d where d.member_id=mid and d.ym=p_ym)
+ when p_ym < coalesce((select nullif(v->>'start_ym','') from config where k='dues'), '9999-12') then '해당없음'
+ when (select to_char(created_at at time zone 'Asia/Shanghai','YYYY-MM') from members where id=mid) > p_ym then '해당없음'
+ when (select to_char(left_at,'YYYY-MM') from members where id=mid) <= p_ym then '해당없음'
+ when exists(select 1 from dues_pause z where z.member_id=mid and coalesce(z.guest,false) and p_ym between z.from_ym and z.to_ym) then '해당없음'
+ when coalesce((select dues_exempt or role = '총무' from members where id=mid), false) then '면제대상'  -- 총무는 회비 면제
+ when exists(select 1 from dues_pause z where z.member_id=mid and p_ym between z.from_ym and z.to_ym) then '일시중단'
+ else '미납' end $$;
+update members set dues_exempt = false where dues_exempt;  -- 개별 면제 해제 (총무만 면제)
+insert into config values('dues', '{"start_ym":"2026-12"}'::jsonb) on conflict(k) do update set v = config.v || jsonb_build_object('start_ym', coalesce(nullif(config.v->>'start_ym',''), '2026-12'));
 select '설치 완료' as result;

@@ -211,7 +211,7 @@ create or replace function _due(mid bigint, p_ym text) returns text language sql
  when (select to_char(created_at at time zone 'Asia/Shanghai','YYYY-MM') from members where id=mid) > p_ym then '해당없음'
  when (select to_char(left_at,'YYYY-MM') from members where id=mid) <= p_ym then '해당없음'  -- 탈퇴한 달부터
  when exists(select 1 from dues_pause z where z.member_id=mid and coalesce(z.guest,false) and p_ym between z.from_ym and z.to_ym) then '해당없음'
- when coalesce((select dues_exempt from members where id=mid), false) then '면제대상'
+ when coalesce((select dues_exempt or role = '총무' from members where id=mid), false) then '면제대상'  -- 총무는 회비 면제
  when exists(select 1 from dues_pause z where z.member_id=mid and p_ym between z.from_ym and z.to_ym) then '일시중단'
  else '미납' end $$;
 

@@ -1,4 +1,4 @@
--- WKFC 설치 3/3: setup.sql → setup2.sql 다음에 실행 (결산 결재 · 게스트 링크 · 연말 시상 · 추천인 · 평일 운동 · 구장 사용권)
+-- WKFC 설치 3/3: setup.sql → setup2.sql 다음에 실행 (결산 결재 · 게스트 링크 · 연말 시상 · 추천인 · 평일 운동 · 구장 사용권 · 회비 QR 송금)
 -- 결산 발행 결재: 총무(또는 회장)가 월말·연말 결산 발행을 요청 → 감사 확인 + 회장 승인 → 전체 공지로 자동 발행
 -- 감사는 회장이 결산 화면에서 지정 (직책과 별개 · 1명). 감사가 없으면 회장 승인만으로 발행
 alter table members add column if not exists auditor boolean default false;
@@ -511,4 +511,114 @@ begin
  return _err('알 수 없는 요청');
 end $$;
 grant execute on function vc(text,text,jsonb) to anon, authenticated;
+-- 회비 QR 송금 + 캡처 자동 확인: 회원이 총무 QR로 송금 → 송금 완료 캡처 첨부 → 받는 사람·금액·시간·거래번호가 맞으면 자동 납부 처리
+-- 안 맞으면 총무 확인 대기. QR·받는 사람 이름은 회장·총무가 설정 (config 'payqr')
+create table if not exists dues_claims(
+ id bigint generated always as identity primary key, member_id bigint references members(id) on delete cascade,
+ ym text not null, kind text default '월', amount numeric, image text, order_no text, paid_time timestamptz, ocr text default '',
+ checks jsonb default '{}', status text default '대기', reason text default '', pay_id bigint, decided_by text, decided_at timestamptz, created_at timestamptz default now());
+create unique index if not exists dues_claims_order on dues_claims(order_no) where order_no is not null and status <> '반려';
+alter table dues_claims enable row level security;
+
+create or replace function _dues_apply(c dues_claims, by_name text) returns void
+language plpgsql security definer set search_path=public as $$
+declare pid bigint; nm text := (select name from members where id=c.member_id);
+begin
+ if c.kind = '연납' then
+  if exists(select 1 from dues where member_id=c.member_id and ym=left(c.ym,4)) then return; end if;
+  insert into pays(type,title,category,amount,reason,status,applicant,paid_at,who)
+   values('수입', left(c.ym,4)||'년 연회비(일시납) · '||nm, '회비', c.amount, 'QR 송금 캡처 확인 ('||by_name||')', '지급완료', by_name, now(), nm) returning id into pid;
+  insert into dues(member_id,ym,status,amount,paid_at,by_name,pay_id) values(c.member_id, left(c.ym,4), '연납', c.amount, now(), by_name, pid);
+ else
+  if exists(select 1 from dues where member_id=c.member_id and ym=c.ym and status='납부') then return; end if;
+  insert into pays(type,title,category,amount,reason,status,applicant,paid_at,who)
+   values('수입', split_part(c.ym,'-',1)||'년 '||split_part(c.ym,'-',2)::int||'월 회비 · '||nm, '회비', c.amount, 'QR 송금 캡처 확인 ('||by_name||')', '지급완료', by_name, now(), nm) returning id into pid;
+  insert into dues(member_id,ym,status,amount,paid_at,by_name,pay_id) values(c.member_id, c.ym, '납부', c.amount, now(), by_name, pid)
+   on conflict(member_id,ym) do update set status='납부', amount=excluded.amount, paid_at=now(), by_name=excluded.by_name, pay_id=excluded.pay_id;
+ end if;
+ update dues_claims set pay_id=pid where id=c.id;
+end $$;
+revoke all on function _dues_apply(dues_claims, text) from public, anon, authenticated;
+
+create or replace function duespay(p_token text, p_action text, p_d jsonb default '{}')
+returns jsonb language plpgsql security definer set search_path=public, extensions as $$
+declare me members; can boolean; cfg jsonb; c dues_claims; amt numeric; yamt numeric; cur_ym text; t timestamptz; ok_name boolean; ok_amt boolean; ok_time boolean; ok_no boolean; txt text; nm text; to_ids bigint[];
+begin
+ select m.* into me from sessions s join members m on m.id = s.member_id
+  where s.token::text = p_token and m.approved and s.created_at > now() - interval '180 days';
+ if me.id is null then return jsonb_build_object('err','다시 로그인해 주세요','auth',true); end if;
+ can := me.role in ('회장','총무') or coalesce(me.dev,false);
+ cfg := coalesce((select v from config where k='payqr'), '{}'::jsonb);
+ amt := coalesce((select (v->>'amount')::numeric from config where k='dues'),0);
+ yamt := coalesce((select (v->>'year_amount')::numeric from config where k='dues'),0);
+ cur_ym := to_char(now() at time zone 'Asia/Shanghai','YYYY-MM');
+
+ if p_action = 'info' then
+  if me.role = '게스트' then return _err('게스트는 이용할 수 없습니다'); end if;
+  return jsonb_build_object('qr', cfg - 'names', 'names', case when can then cfg->'names' end, 'can', can, 'amount', amt, 'year_amount', yamt, 'ym', cur_ym,
+   'paid', exists(select 1 from dues u where u.member_id=me.id and (u.ym=cur_ym and u.status in ('납부','면제') or u.ym=left(cur_ym,4))),
+   'mine', coalesce((select jsonb_agg(jsonb_build_object('id',q.id,'ym',q.ym,'kind',q.kind,'amount',q.amount,'status',q.status,'reason',q.reason,'at',q.created_at) order by q.id desc) from (select * from dues_claims z where z.member_id=me.id order by z.id desc limit 5) q),'[]'::jsonb));
+ end if;
+
+ if p_action = 'claim' then
+  if me.role = '게스트' then return _err('게스트는 이용할 수 없습니다'); end if;
+  if coalesce(p_d->>'image','') !~ '^https://' then return _err('송금 완료 캡처를 올려 주세요'); end if;
+  c.kind := case when p_d->>'kind' = '연납' then '연납' else '월' end;
+  c.ym := case when c.kind = '연납' then left(cur_ym,4) else coalesce(nullif(p_d->>'ym',''), cur_ym) end;
+  if c.ym !~ '^\d{4}(-\d{2})?$' then return _err('잘못된 달입니다'); end if;
+  c.amount := case when c.kind = '연납' then yamt else amt end;
+  if c.amount <= 0 then return _err('회비 금액이 아직 정해지지 않았어요. 총무에게 문의해 주세요'); end if;
+  if exists(select 1 from dues_claims x where x.member_id=me.id and x.ym=c.ym and x.status in ('대기','자동확인','확인')) then return _err('이미 이 달 회비 확인 요청이 있어요'); end if;
+  txt := left(coalesce(p_d->>'text',''), 3000);
+  -- 받는 사람: 설정한 이름(공백·대소문자 무시) 중 하나가 캡처 글자에 있으면 OK
+  ok_name := exists(select 1 from jsonb_array_elements_text(coalesce(cfg->'names','[]'::jsonb)) n
+    where length(trim(n)) >= 2 and position(lower(regexp_replace(n,'\s','','g')) in lower(regexp_replace(txt,'\s','','g'))) > 0);
+  ok_amt := nullif(p_d->>'amount_read','')::numeric = c.amount;
+  t := nullif(p_d->>'time_read','')::timestamptz; c.paid_time := t;
+  ok_time := t is not null and t > now() - interval '3 days' and t < now() + interval '1 hour';
+  c.order_no := nullif(regexp_replace(coalesce(p_d->>'order_no',''),'\D','','g'),'');
+  ok_no := c.order_no is not null and length(c.order_no) >= 12 and not exists(select 1 from dues_claims z where z.order_no=c.order_no and z.status <> '반려');
+  c.status := case when ok_name and ok_amt and ok_time and ok_no then '자동확인' else '대기' end;
+  insert into dues_claims(member_id,ym,kind,amount,image,order_no,paid_time,ocr,checks,status)
+   values(me.id, c.ym, c.kind, c.amount, p_d->>'image', case when ok_no then c.order_no end, t, txt,
+    jsonb_build_object('name',ok_name,'amount',ok_amt,'time',ok_time,'order',ok_no,'amount_read',p_d->>'amount_read'), c.status) returning * into c;
+  to_ids := array(select id from members where approved and left_at is null and role='총무');
+  if cardinality(to_ids) = 0 then to_ids := array(select id from members where approved and left_at is null and role='회장'); end if;
+  if c.status = '자동확인' then
+   perform _dues_apply(c, '자동 확인');
+   perform _notify(to_ids, '💰 회비 자동 확인', me.name||' · '||case when c.kind='연납' then c.ym||'년 연납' else split_part(c.ym,'-',2)::int||'월' end||' ¥'||c.amount, '#/dues');
+  else
+   perform _notify(to_ids, '회비 입금 확인 요청', me.name||' · '||case when c.kind='연납' then c.ym||'년 연납' else split_part(c.ym,'-',2)::int||'월' end||' ¥'||c.amount||' · 캡처를 확인해 주세요', '#/dues');
+  end if;
+  return jsonb_build_object('ok',true,'status',c.status,'checks',c.checks);
+ end if;
+
+ if not can then return _err('회장·총무만 할 수 있습니다'); end if;
+ if p_action = 'list' then
+  return jsonb_build_object('wait', coalesce((select jsonb_agg(jsonb_build_object('id',d.id,'name',m.name,'ym',d.ym,'kind',d.kind,'amount',d.amount,'image',d.image,'checks',d.checks,'at',d.created_at) order by d.id) from dues_claims d join members m on m.id=d.member_id where d.status='대기'),'[]'::jsonb),
+   'auto', coalesce((select jsonb_agg(jsonb_build_object('id',d.id,'name',m.name,'ym',d.ym,'kind',d.kind,'amount',d.amount,'image',d.image,'status',d.status,'at',d.created_at) order by d.id desc) from dues_claims d join members m on m.id=d.member_id
+     where d.status in ('자동확인','확인') and d.created_at > now() - interval '45 days'),'[]'::jsonb), 'cfg', cfg);
+ end if;
+ if p_action = 'decide' then
+  select * into c from dues_claims where id=(p_d->>'id')::bigint for update;
+  if c.id is null or c.status <> '대기' then return _err('이미 처리된 요청입니다'); end if;
+  if coalesce((p_d->>'ok')::boolean,false) then
+   update dues_claims set status='확인', decided_by=me.name, decided_at=now() where id=c.id returning * into c;
+   perform _dues_apply(c, me.name);
+   perform _notify(array[c.member_id], '회비 납부 확인', case when c.kind='연납' then c.ym||'년 연회비' else split_part(c.ym,'-',2)::int||'월 회비' end||' 납부가 확인됐어요', '#/me/dues');
+  else
+   update dues_claims set status='반려', reason=left(coalesce(nullif(trim(p_d->>'reason'),''),'캡처 확인 불가'),100), decided_by=me.name, decided_at=now() where id=c.id;
+   perform _notify(array[c.member_id], '회비 확인 반려', left(coalesce(nullif(trim(p_d->>'reason'),''),'캡처를 확인할 수 없어요'),100)||' · 다시 올려 주세요', '#/dues');
+  end if;
+  return jsonb_build_object('ok',true);
+ end if;
+ if p_action = 'setqr' then
+  insert into config(k, v) values('payqr', jsonb_build_object('alipay', nullif(p_d->>'alipay',''), 'wechat', nullif(p_d->>'wechat',''),
+   'names', coalesce((select jsonb_agg(left(trim(x),40)) from jsonb_array_elements_text(coalesce(p_d->'names','[]'::jsonb)) x where trim(x) <> ''),'[]'::jsonb), 'by', me.name))
+   on conflict(k) do update set v = excluded.v;
+  return jsonb_build_object('ok',true);
+ end if;
+ return _err('알 수 없는 요청');
+end $$;
+grant execute on function duespay(text,text,jsonb) to anon, authenticated;
 select '3/3 설치 완료' as result;

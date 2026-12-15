@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>WKFC 축구회</title>
 <meta name="theme-color" content="#F2F4F6">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://yksmqlinnirkimwimxnh.supabase.co; connect-src 'self' https://yksmqlinnirkimwimxnh.supabase.co https://api.open-meteo.com; media-src https: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://yksmqlinnirkimwimxnh.supabase.co; connect-src 'self' https://yksmqlinnirkimwimxnh.supabase.co https://api.open-meteo.com; media-src https: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -255,7 +255,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WKFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612151618';
+const APPVER = '202612151704';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -977,7 +977,7 @@ async function duesPage(){
   const startNote = `<div class="card" style="padding:12px 16px;${active ? '' : 'background:#EAF2FF'}"><div class="it" style="padding:0;border:0"><div class="grow"><b>회비 관리 ${active ? '진행 중' : '중지됨'}</b>
       <div class="hint" style="margin-top:4px;${active ? '' : 'color:#23406B'}">${active ? `${sy}년 ${sm}월부터 미납 표시·미납 알림·탈퇴 예정 변경을 계산해요.` : '지금은 미납 표시·미납 알림·탈퇴 예정 변경이 없어요. 지난 장부 기록은 그대로 볼 수 있어요.'}</div></div>
       ${can || isAdm() ? `<button class="btn sm ${active ? 'b-ghost' : 'b-green'}" style="width:auto;margin:0" onclick="duesActive(${!active})">${active ? '중지' : '시작'}</button>` : ''}</div></div>`;
-  V(`${startNote}${myDuesHtml(md)}${autoCard}<div class="card"><div class="ct"><button class="btn b-ghost sm" onclick="dMove(-1)">‹</button><span data-nt>${label} · 전체 회원</span><button class="btn b-ghost sm" onclick="dMove(1)">›</button></div>
+  V(`${startNote}<div id="paybox"></div>${myDuesHtml(md)}${autoCard}<div class="card"><div class="ct"><button class="btn b-ghost sm" onclick="dMove(-1)">‹</button><span data-nt>${label} · 전체 회원</span><button class="btn b-ghost sm" onclick="dMove(1)">›</button></div>
       <div style="display:flex;justify-content:space-between;font-size:14px"><span>납부 <b>${paid.length}</b> / ${need}명</span><span>미납 <b style="color:#B3261E">${un.length}</b>명</span><span>입금 <b>${yen(total)}</b></span></div>
       <div style="margin-top:8px;background:var(--soft);border-radius:99px;height:10px;overflow:hidden"><div style="height:100%;width:${pc}%;background:var(--green)"></div></div>
       ${ex.length || ps.length ? `<div class="sub" style="margin-top:8px">면제 ${ex.length}명 · 일시중단 ${ps.length}명 (인원에서 제외)</div>` : ''}
@@ -1003,6 +1003,7 @@ async function duesPage(){
   window._sh = `💰 ${y}년 ${m}월 회비 납부 현황 (${paid.length}/${need}명)` + (yr.length ? `\n🏅 연납: ${yr.map(x => x.name).join(', ')}` : '') + (un.length ? `\n미납: ${un.map(x => x.name).join(', ')}` : '\n전원 납부 완료 🎉') + (r.amount > 0 ? `\n월 회비 ${yen(r.amount)}` : '') + (r.year_amount > 0 ? ` · 연납 ${yen(r.year_amount)}${r.year_deadline ? ' (' + r.year_deadline + '까지)' : ''}` : '');
   if($('#ds')) $('#ds').onclick = async () => { await api('duesAmount', { amount:$('#da').value, year_amount:$('#dy').value, year_deadline:$('#dl').value }); toast('저장했습니다'); duesPage() };
   if($('#dr')) $('#dr').onclick = async () => { if(!await ask(`미납자 ${un.length}명에게 알림을 보낼까요?`, { ok:'보내기' })) return; await api('duesRemind', { ym:DYM }); toast('알림을 보냈습니다') };
+  payBox();
 }
 async function autoDemote(v, now3){
   if(v && !await ask('회비 미납 자동 관리를 켤까요?', { msg: now3 ? `지금 미납 3개월 이상인 일반 회원 ${now3}명이 다음 날 탈퇴 예정자로 바뀌고 공지가 올라갑니다.` : '변경 1주일 전 경고가 가고, 3개월 미납 일반 회원은 탈퇴 예정자로 바뀝니다 (참석 시 1회 참석비).', ok:'켜기', danger: !!now3 })) return;
@@ -1189,6 +1190,82 @@ function vcBind(){ if($('#vcAdd')) $('#vcAdd').onclick = async () => {
   try { await vcApi('add', { venue: v[0].trim(), cnt: parseInt(v[1], 10), note: v[2].trim() }); toast('등록했어요') } catch(_){} reportPage() } }
 async function vcPayDel(id, pid){ if(!await ask('이 사용 횟수를 뺄까요?', { ok: '빼기', danger: true })) return; try { await vcApi('del', { id }); toast('뺐어요') } catch(_){} payDetail(pid) }
 async function vcDel(id){ if(!await ask('이 기록을 지울까요?', { ok: '지우기', danger: true })) return; try { await vcApi('del', { id }); toast('지웠어요') } catch(_){} reportPage() }
+// ───── 회비 QR 송금 + 송금 캡처 자동 확인 (글자 인식은 휴대폰 안에서 · ocr/ 파일) ─────
+const payApi = (action, d = {}) => rpc('duespay', { p_token: TOKEN, p_action: action, p_d: d }).then(r => { if(r && r.err){ toast(r.err); throw new Error(r.err) } return r });
+let OCRW = null;
+async function ocrText(file){
+  if(!window.Tesseract) await new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'ocr/tesseract.min.js'; sc.onload = ok; sc.onerror = no; document.head.appendChild(sc) });
+  if(!OCRW) OCRW = await Tesseract.createWorker('eng', 1, { workerPath: 'ocr/worker.min.js', corePath: 'ocr/', langPath: 'ocr/', workerBlobURL: false });
+  const { data } = await OCRW.recognize(file); return data.text || '';
+}
+function payParse(text, expect){
+  const t = text.replace(/[,，]/g, '').replace(/[Oo](?=\d)/g, '0');
+  const sym = [...t.matchAll(/(?:[¥￥]|-)\s?(\d{1,6}(?:\.\d{1,2})?)/g)].map(m => +m[1]), dec = [...t.matchAll(/(\d{1,6}\.\d{2})(?!\d)/g)].map(m => +m[1]);
+  const amount = [...sym, ...dec].find(v => expect.includes(v)) ?? sym[0] ?? dec[0] ?? null;
+  const tm = t.match(/(20\d{2})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*日?\s*(\d{1,2})\s*[:：]\s*(\d{2})(?:\s*[:：]\s*(\d{2}))?/);
+  const p2 = v => String(v).padStart(2, '0'), time = tm ? `${tm[1]}-${p2(tm[2])}-${p2(tm[3])}T${p2(tm[4])}:${tm[5]}:${tm[6] || '00'}+08:00` : '';
+  const order = (t.replace(/(\d)[ \t]+(?=\d)/g, '$1').match(/\d{16,40}/g) || []).sort((a, b) => b.length - a.length)[0] || '';
+  return { amount, time, order };
+}
+async function payBox(){
+  const b = $('#paybox'); if(!b || ME.role == '게스트') return; let I; try { I = await payApi('info') } catch(_){ return }
+  const q = I.qr || {}, has = q.alipay || q.wechat, mine = (I.mine || [])[0], pend = mine && mine.status == '대기';
+  let h = '';
+  if(has && !I.paid && !pend){
+    const tabs = [['alipay', '支付宝'], ['wechat', '위챗']].filter(([k]) => q[k]), m = +I.ym.slice(5), memo = `WKFC ${m}월 회비 ${ME.name}`;
+    h += card('💳 회비 내기', `<div style="display:flex;gap:8px;margin-bottom:10px">${[['월', `${m}월 회비 ¥${I.amount}`], ...(I.year_amount > 0 ? [['연납', `${I.ym.slice(0, 4)}년 연납 ¥${I.year_amount}`]] : [])].map(([k, t], n) => `<button class="chip${n ? '' : ' on'}" data-pk="${k}" style="${n ? '' : 'background:#191F28;color:#fff'}">${t}</button>`).join('')}</div>
+      ${tabs.length > 1 ? `<div class="seg" style="margin-bottom:8px">${tabs.map(([k, t], n) => `<button class="${n ? '' : 'on'}" data-qt="${k}">${t}</button>`).join('')}</div>` : ''}
+      <div style="text-align:center"><img id="pqr" src="${esc(q[tabs[0][0]])}" alt="회비 받는 QR" style="width:220px;max-width:80%;border-radius:12px;border:1px solid var(--line)"></div>
+      <div class="hint" style="text-align:center;margin:6px 0 10px">QR을 길게 눌러 저장한 뒤 ${tabs.map(x => x[1]).join(' · ')} 스캔에서 사진으로 열어 주세요. 금액은 직접 입력해요.</div>
+      <div style="display:flex;gap:8px;align-items:center;background:var(--soft);border-radius:10px;padding:8px 10px"><span class="grow" style="font-size:14px" id="pmemo">송금 메모: ${esc(memo)}</span><button class="btn b-ghost sm" style="width:auto;margin:0;background:#fff" id="pmc">복사</button></div>
+      <label class="btn" style="text-align:center;margin-top:12px">📷 송금 완료 캡처 올리기<input type="file" accept="image/*" id="pfile" hidden></label>
+      <div class="sub" id="pstat" style="margin:6px 0 0"></div>
+      <div class="hint" style="margin-top:8px">캡처의 받는 사람·금액·송금 시간·거래번호가 맞으면 바로 납부 처리돼요. 안 맞으면 총무가 확인해요. 송금 완료 화면이나 거래 상세(账单详情) 화면을 올려 주세요.</div>`);
+  }
+  if(mine && ['대기', '반려'].includes(mine.status) && (I.paid ? mine.status == '대기' : true)) h += `<div class="card" style="background:${mine.status == '반려' ? '#FDECEC' : '#FFF4CC'}"><b>${mine.status == '반려' ? '회비 확인 반려' : '총무 확인 대기 중'}</b><div class="sub" style="margin:2px 0 0">${mine.kind == '연납' ? mine.ym + '년 연납' : +mine.ym.slice(5) + '월'} ¥${mine.amount}${mine.reason ? ' · ' + esc(mine.reason) : ''}</div></div>`;
+  if(I.can) h += '<div id="paystaff"></div>';
+  b.innerHTML = h;
+  let kind = '월';
+  b.querySelectorAll('[data-pk]').forEach(x => x.onclick = () => { kind = x.dataset.pk; b.querySelectorAll('[data-pk]').forEach(y => { const on = y == x; y.classList.toggle('on', on); y.style.background = on ? '#191F28' : ''; y.style.color = on ? '#fff' : '' });
+    const m = +I.ym.slice(5); $('#pmemo').textContent = '송금 메모: ' + (kind == '연납' ? `WKFC ${I.ym.slice(0, 4)}년 연납 ${ME.name}` : `WKFC ${m}월 회비 ${ME.name}`) });
+  b.querySelectorAll('[data-qt]').forEach(x => x.onclick = () => { $('#pqr').src = q[x.dataset.qt]; b.querySelectorAll('[data-qt]').forEach(y => y.classList.toggle('on', y == x)) });
+  if($('#pmc')) $('#pmc').onclick = () => copyText($('#pmemo').textContent.replace('송금 메모: ', ''));
+  if($('#pfile')) $('#pfile').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if(!f) return; const st = $('#pstat');
+    try { st.textContent = '캡처 글자를 읽는 중… (처음 한 번은 10~20초 걸려요)'; const text = await ocrText(f);
+      const want = kind == '연납' ? I.year_amount : I.amount, P = payParse(text, [want]);
+      st.textContent = '캡처를 올리는 중…'; const up = await upload(f);
+      const r = await payApi('claim', { kind, ym: I.ym, image: up.url, text, amount_read: P.amount ?? '', time_read: P.time, order_no: P.order });
+      const C = r.checks || {}, row = (ok, t) => `<div>${ok ? '✅' : '⚠️'} ${t}</div>`;
+      await ask(r.status == '자동확인' ? '납부 처리됐어요 🎉' : '총무 확인으로 넘겼어요', { msg: (r.status == '자동확인' ? '캡처가 모두 맞아서 바로 납부 처리됐어요.' : '캡처에서 아래 항목을 확인하지 못해 총무가 직접 확인해요. 확인되면 알림이 가요.')
+        + `\n\n${C.name ? '✅' : '⚠️'} 받는 사람\n${C.amount ? '✅' : '⚠️'} 금액 (읽은 금액: ${P.amount ?? '못 읽음'})\n${C.time ? '✅' : '⚠️'} 송금 시간 (최근 3일)\n${C.order ? '✅' : '⚠️'} 거래번호`, ok: '확인', one: true });
+      duesPage() } catch(x){ st.textContent = ''; if(!/err|up|big/.test(String(x && x.message))) toast('캡처를 처리하지 못했어요. 다시 올려 주세요') } };
+  if(I.can) payStaff();
+}
+async function payStaff(){
+  const b = $('#paystaff'); if(!b) return; let L; try { L = await payApi('list') } catch(_){ return }
+  const q = L.cfg || {}, lab = x => x.kind == '연납' ? x.ym + '년 연납' : +x.ym.slice(5) + '월', ck = c => ['name:받는 사람', 'amount:금액', 'time:시간', 'order:거래번호'].map(z => { const [k, t] = z.split(':'); return (c || {})[k] ? '' : t }).filter(Boolean).join('·');
+  b.innerHTML = card(`🧾 회비 입금 확인${L.wait.length ? ` (대기 ${L.wait.length})` : ''}`,
+    (L.wait.map(x => `<div class="it" style="align-items:flex-start"><a href="${esc(x.image)}" target="_blank" rel="noopener"><img src="${esc(x.image)}" alt="" style="width:44px;height:72px;object-fit:cover;border-radius:8px;border:1px solid var(--line)"></a>
+        <div class="grow"><b>${esc(x.name)}</b> · ${lab(x)} ¥${x.amount}<div class="sub" style="margin:2px 0 0;color:#B3261E">확인 못 한 항목: ${ck(x.checks) || '-'}${x.checks && x.checks.amount_read ? ` · 읽은 금액 ¥${esc(x.checks.amount_read)}` : ''}</div></div>
+        <div style="display:flex;flex-direction:column;gap:4px"><button class="btn b-green sm" style="width:auto;margin:0" onclick="payDecide(${x.id},true)">확인</button><button class="btn b-ghost sm" style="width:auto;margin:0" onclick="payDecide(${x.id},false)">반려</button></div></div>`).join('') || '<div class="sub">확인 대기 중인 송금이 없어요</div>')
+    + (L.auto.length ? `<details style="margin-top:10px"><summary class="sub" style="margin:0;cursor:pointer">최근 확인됨 ${L.auto.length}건 (캡처 눌러 보기)</summary>${L.auto.map(x => `<div class="it" style="padding:6px 0"><a class="grow" href="${esc(x.image)}" target="_blank" rel="noopener" style="color:inherit">${esc(x.name)} · ${lab(x)} ¥${x.amount}</a><span class="tag ${x.status == '자동확인' ? 't-ok' : 't-done'}">${x.status == '자동확인' ? '자동' : '직접'}</span></div>`).join('')}</details>` : '')
+    + `<details style="margin-top:10px"${q.alipay || q.wechat ? '' : ' open'}><summary class="link" style="cursor:pointer">받는 QR 설정 (회장·총무)</summary>
+      <div class="hint" style="margin:8px 0">QR 사진과, 송금 캡처에 보이는 받는 사람 이름(예: BYEONGJIN)을 넣어 주세요. 이름이 캡처 글자와 맞아야 자동 확인돼요.</div>
+      ${[['alipay', '支付宝 QR'], ['wechat', '위챗 QR']].map(([k, t]) => `<div class="it"><span class="grow">${t} ${q[k] ? `<a class="link" href="${esc(q[k])}" target="_blank" rel="noopener">보기</a>` : '<span class="sub" style="display:inline;margin:0">없음</span>'}</span>
+        <label class="btn b-ghost sm" style="width:auto;margin:0">${q[k] ? '바꾸기' : '올리기'}<input type="file" accept="image/*" hidden data-qr="${k}"></label>${q[k] ? `<button class="btn b-ghost sm" style="width:auto;margin:0" data-qx="${k}">삭제</button>` : ''}</div>`).join('')}
+      <label>캡처에 보이는 받는 사람 이름 (쉼표로 여러 개)</label><input id="pqn" value="${esc((q.names || []).join(', '))}" placeholder="예) BYEONGJIN, 韩炳珍">
+      <button class="btn b-ghost" id="pqs">이름 저장</button></details>`);
+  const save = async patch => { const v = { alipay: q.alipay || '', wechat: q.wechat || '', names: q.names || [], ...patch }; await payApi('setqr', v); toast('저장했어요'); payBox() };
+  b.querySelectorAll('[data-qr]').forEach(x => x.onchange = async e => { const f = e.target.files[0]; if(!f) return; try { const up = await upload(f); await save({ [x.dataset.qr]: up.url }) } catch(_){} });
+  b.querySelectorAll('[data-qx]').forEach(x => x.onclick = async () => { if(await ask('이 QR을 지울까요?', { ok: '삭제', danger: true })) save({ [x.dataset.qx]: '' }) });
+  $('#pqs').onclick = () => save({ names: $('#pqn').value.split(/[,，]/).map(z => z.trim()).filter(Boolean) });
+}
+async function payDecide(id, ok){
+  let reason = '';
+  if(!ok){ const v = await ask('반려할까요?', { inputs: [{ ph: '사유 (예: 금액이 달라요, 캡처가 흐려요)' }], ok: '반려', danger: true }); if(v === null) return; reason = v }
+  else if(!await ask('입금을 확인했나요?', { msg: '확인하면 회비가 납부로 바뀌고 장부에 수입으로 기록돼요.', ok: '확인' })) return;
+  try { await payApi('decide', { id, ok, reason }); toast(ok ? '납부 처리했어요' : '반려했어요') } catch(_){} duesPage()
+}
 // ───── 결산 발행 결재 (요청 → 감사 확인 → 회장 승인 → 전체 공지) ─────
 async function settleApi(action, d = {}){ const r = await rpc('settle', { p_token: TOKEN || '', p_action: action, p_d: d }); if(r && r.err){ toast(r.err); throw new Error(r.err) } return r }
 async function pubBox(period, title, body){

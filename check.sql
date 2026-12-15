@@ -16,7 +16,7 @@ with f(item, ok) as (values
 ), s(item, ok, note) as (values
  ('회비 금액 설정',      coalesce((select (v->>'amount')::numeric from config where k='dues'),0) > 0, '월 '||coalesce((select v->>'amount' from config where k='dues'),'-')||' · 연납 '||coalesce((select v->>'year_amount' from config where k='dues'),'-')),
  ('회비 QR 등록',        (select coalesce(v->>'alipay', v->>'wechat') from config where k='payqr') is not null, coalesce((select case when v->>'alipay' is not null then '支付宝 ✓ ' else '' end || case when v->>'wechat' is not null then '위챗 ✓' else '' end from config where k='payqr'),'아직 없음 → 회비 화면에서 등록')),
- ('QR 받는 사람 이름',   jsonb_array_length(coalesce((select v->'names' from config where k='payqr'),'[]')) > 0, coalesce((select v->'names'::text from config where k='payqr'),'아직 없음 → BYEONGJIN 입력')),
+ ('QR 받는 사람 이름',   jsonb_array_length(coalesce((select v->'names' from config where k='payqr'),'[]')) > 0, coalesce((select (v->'names')::text from config where k='payqr'),'아직 없음 → BYEONGJIN 입력')),
  ('감사 지정',           exists(select 1 from members where auditor and approved and left_at is null), coalesce((select name from members where auditor and approved and left_at is null limit 1),'아직 없음 → 결산 화면 맨 아래에서 지정')),
  ('구장 사용권 등록',    exists(select 1 from venue_packs), (select count(*)||'건' from venue_packs))
 )

@@ -1,0 +1,28 @@
+name: OCR assets (tesseract.js)
+# 회비 송금 캡처 글자 인식용 파일을 사이트(ocr/)에 올립니다. 필요할 때 한 번만 수동 실행.
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Download tesseract.js v5 + English fast data
+        run: |
+          set -e
+          mkdir -p ocr /tmp/t && cd /tmp/t
+          npm pack tesseract.js@5.1.1 tesseract.js-core@5.1.1 >/dev/null
+          tar xzf tesseract.js-5.1.1.tgz && mv package tjs
+          tar xzf tesseract.js-core-5.1.1.tgz && mv package core
+          cp tjs/dist/tesseract.min.js tjs/dist/worker.min.js "$GITHUB_WORKSPACE/ocr/"
+          cp core/tesseract-core-lstm.wasm.js core/tesseract-core-simd-lstm.wasm.js "$GITHUB_WORKSPACE/ocr/"
+          curl -fsSL -o "$GITHUB_WORKSPACE/ocr/eng.traineddata.gz" https://github.com/naptha/tessdata/raw/gh-pages/4.0.0_fast/eng.traineddata.gz
+          cp tjs/LICENSE.md "$GITHUB_WORKSPACE/ocr/LICENSE-tesseract.js.md" || true
+          ls -la "$GITHUB_WORKSPACE/ocr"
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"; git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add ocr && git commit -m "OCR 파일 추가 (tesseract.js 5.1.1, eng fast)" && git push || echo "변경 없음"

@@ -255,7 +255,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WKFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612151918';
+const APPVER = '202612151940';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -1801,12 +1801,12 @@ async function matchesPage(){
   if(CY == null){ CY = now.getFullYear(); CMo = now.getMonth() }
   const key = d => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`, byDay = {};
   L.forEach(m => { const k = key(new Date(m.starts_at)); (byDay[k] = byDay[k] || []).push(m) });
-  const pad = new Date(CY, CMo, 1).getDay(), days = new Date(CY, CMo + 1, 0).getDate();
+  const pad = new Date(CY, CMo, 1).getDay(), days = new Date(CY, CMo + 1, 0).getDate(), tk = key(now);
   let cells = '<div></div>'.repeat(pad);
   for(let d = 1; d <= days; d++){
     const k = `${CY}-${CMo}-${d}`, its = byDay[k] || [], n = its.length, on = CSel == k, hm1 = its.some(x => !x.mu), hm2 = its.some(x => x.mu);
     const dot = c => `<span style="width:6px;height:6px;border-radius:50%;background:${on ? '#fff' : c}"></span>`;
-    cells += `<div onclick="CSel='${k}';matchesPage()" style="aspect-ratio:1;border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;font-size:14px;${on ? 'background:var(--ink);color:#fff' : ''}">
+    cells += `<div onclick="CSel='${k}';matchesPage()" style="aspect-ratio:1;border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;font-size:14px;${on ? 'background:var(--ink);color:#fff' : k == tk ? 'background:var(--soft);' : ''}">
       <span style="font-weight:${n ? 800 : 400}">${d}</span><span style="display:flex;gap:3px;height:6px;margin-top:3px">${hm1 ? dot('var(--green)') : ''}${hm2 ? dot('#2F6FEB') : ''}</span></div>`;
   }
   const ym = ZH() ? `${CY}年 ${CMo + 1}月` : `${CY}년 ${CMo + 1}월`;

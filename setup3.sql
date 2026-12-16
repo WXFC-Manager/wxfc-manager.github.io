@@ -643,4 +643,43 @@ begin
  return _err('알 수 없는 요청');
 end $$;
 grant execute on function duespay(text,text,jsonb) to anon, authenticated;
+
+-- ===== 결제안 간소화 (12/16): 신청자 본인 결재 단계는 자동 승인 =====
+-- 회장이 올리면: 회장 자동 승인 → 부회장 결재 → 총무 지급 / 부회장이 올리면: 회장 결재 → (부회장 생략) → 총무 지급
+create or replace function _pay_self() returns trigger language plpgsql security definer set search_path=public as $$
+declare r text; nm text;
+begin
+ if new.type <> '지출' or new.status <> '회장결재' then return new; end if;
+ select role, name into r, nm from members where id = new.applicant_id;
+ if r = '부회장' then
+  new.skip_vice := true;
+ elsif r = '회장' then
+  new.history := coalesce(new.history,'[]'::jsonb) || jsonb_build_array(jsonb_build_object('who',nm,'role','회장','act','승인','comment','본인 신청 · 자동 승인','at',now()));
+  new.status := case when coalesce(new.skip_vice,false) then '지급대기' else '부회장결재' end;
+ end if;
+ return new;
+end $$;
+drop trigger if exists pay_self on pays;
+create trigger pay_self before insert on pays for each row execute function _pay_self();
+
+create or replace function _pay_self_noti() returns trigger language plpgsql security definer set search_path=public as $$
+begin
+ if new.status = '부회장결재' then perform _notify(_ids(array['부회장']), '결제안 승인 요청', new.applicant||': '||new.title||' ¥'||new.amount, '#/pay/'||new.id);
+ elsif new.status = '지급대기' then perform _notify(_ids(array['총무']), '송금 요청', new.title||' ¥'||new.amount, '#/pay/'||new.id); end if;
+ return null;
+end $$;
+drop trigger if exists pay_self_noti on pays;
+create trigger pay_self_noti after insert on pays for each row execute function _pay_self_noti();
+
+-- 회장이 자동 승인된 건에 '결제안 승인 요청' 알림을 받지 않게 함
+create or replace function _noti_skip() returns trigger language plpgsql security definer set search_path=public as $$
+begin
+ if new.title = '결제안 승인 요청' and new.link ~ '^#/pay/\d+$'
+  and exists(select 1 from members where id = new.to_id and role = '회장')
+  and exists(select 1 from pays where id = substring(new.link from 7)::bigint and status <> '회장결재') then return null; end if;
+ return new;
+end $$;
+drop trigger if exists noti_skip on notis;
+create trigger noti_skip before insert on notis for each row execute function _noti_skip();
+
 select '3/3 설치 완료' as result;

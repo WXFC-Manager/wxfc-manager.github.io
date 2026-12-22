@@ -186,6 +186,10 @@ nav a.on{color:var(--ink);font-weight:700}
 .dg .bar{display:block;height:5px;background:var(--soft);border-radius:99px;margin-top:6px}.dg .bar span{display:block;height:100%;border-radius:99px}
 .dg .chev{color:#8B95A1;font-size:12px;transition:transform .15s}.dg[open] .chev{transform:rotate(180deg)}
 .dr{display:flex;gap:10px;align-items:center;padding:8px 2px 8px 12px;font-size:14px;color:inherit;text-decoration:none;border-left:3px solid var(--soft);margin:0 0 2px 2px}.dr .dd{color:#4E5968;width:42px;flex:none;font-size:13px;font-weight:500}
+.npo{display:block;width:100%;text-align:left;background:#fff;border:1px solid #E5E8EB;border-radius:12px;padding:10px 12px;margin:0 0 8px;font:inherit;color:inherit;cursor:pointer}
+.npo.on{border:2px solid #2F6FEB;padding:9px 11px}.npo:disabled{cursor:default;opacity:1}
+.npb{height:6px;background:#F2F4F6;border-radius:3px;margin-top:7px;overflow:hidden}.npb i{display:block;height:6px;border-radius:3px}
+.npn{font-size:12px;color:#636E7B;margin-top:6px}
 </style>
 </head>
 <body>
@@ -255,7 +259,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WKFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612220948';
+const APPVER = '202612221413';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -704,21 +708,25 @@ function myDuesHtml(md, extra = ''){
 
 // ───── 홈 ─────
 // 공지 한 줄: 참가 신청·선거는 오른쪽에 할 일 표시
-const nPill = n => n.kind == 'signup' ? (n.mine ? '<span class="pill ok">✓ 신청함</span>' : n.open ? '<span class="pill">신청하기</span>' : '<span class="pill g">마감</span>')
+const nPill = n => n.poll ? (n.poll.open && n.poll.can ? (n.poll.voted ? '<span class="pill ok">✓ 투표함</span>' : '<span class="pill">투표하기</span>') : '<span class="pill g">' + (n.poll.open ? '투표 중' : '결과 보기') + '</span>') : n.kind == 'signup' ? (n.mine ? '<span class="pill ok">✓ 신청함</span>' : n.open ? '<span class="pill">신청하기</span>' : '<span class="pill g">마감</span>')
   : n.kind == 'election' && n.el ? ({ rec: n.el.done ? '<span class="pill ok">✓ 추천함</span>' : '<span class="pill">추천하기</span>', confirm: '<span class="pill g">후보 확정 중</span>',
       vote: n.el.done ? '<span class="pill ok">✓ 투표함</span>' : '<span class="pill">투표하기</span>', result: '<span class="pill g">결과 보기</span>' })[n.el.phase] : '';
+let NPL = {};
+async function npMerge(L){ try { const r = await rpc('npoll', { p_token: TOKEN, p_action: 'list', p_d: {} }); NPL = {}; (r.list || []).forEach(x => NPL[x.id] = { ...x, can: r.can_vote }) } catch(_){}
+  (L || []).forEach(n => { if(NPL[n.id]) n.poll = NPL[n.id] }); return L }
 const mdhm = t => { const d = new Date(t), p = x => String(x).padStart(2, '0'); return `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}` };
-const nSub = n => n.kind == 'signup' ? (n.closed ? '신청 마감' : n.signup_until ? mdhm(n.signup_until) + '까지 신청' : '참가 신청')
+const nSub = n => n.poll ? (n.poll.open ? '투표' + (n.poll.deadline ? ' · ' + mdhm(n.poll.deadline) + '까지' : ' 진행 중') : '투표 마감 · 결과 보기')
+  : n.kind == 'signup' ? (n.closed ? '신청 마감' : n.signup_until ? mdhm(n.signup_until) + '까지 신청' : '참가 신청')
   : n.kind == 'election' && n.el ? ({ rec: `추천 받는 중 · ${mdhm(n.el.rec_until)}까지`, confirm: '추천 마감 · 후보 확정 중', vote: `익명 투표 중 · ${mdhm(n.el.vote_until)}까지`, result: '결과 발표' })[n.el.phase]
   : fdt(n.created_at).slice(0, 10) + (n.ended ? ' · 게시 종료' : '');
 const nRow = n => `<a class="it" href="#/${n.kind == 'election' ? 'election/' + n.election_id : 'notice/' + n.id}"><div class="grow"><div style="font-weight:700">${n.pinned ? '' : ''}${esc(n.title)}</div><div class="sub">${nSub(n)}</div></div>${nPill(n) || `<span style="color:#B0B8C1">${ico('chev', 18)}</span>`}</a>`;
 async function home(){
-  const h = await api('home'), nx = h.next, W = ['일','월','화','수','목','금','토'];
+  const h = await api('home'), nx = h.next; await npMerge(h.notices), W = ['일','월','화','수','목','금','토'];
   const day0 = t => { const d = new Date(t); d.setHours(0,0,0,0); return d };
   const days = nx ? Math.round((day0(nx.starts_at) - day0(Date.now())) / 864e5) : null;
   h.notices = (h.notices || []).filter(n => !(n.kind == 'election' && n.el && n.el.phase == 'result' && n.el.vote_until && Date.now() - new Date(n.el.vote_until) > 14 * 864e5));
-  const openN = (h.notices || []).find(n => (n.kind == 'signup' && n.open && !n.mine) || (n.kind == 'election' && n.el && ['rec','vote'].includes(n.el.phase) && !n.el.done));
-  const head = openN ? `<em>${openN.kind == 'election' ? '임원 선거' : '참가 신청'}</em>이<br>열려 있어요`
+  const openN = (h.notices || []).find(n => (n.poll && n.poll.open && n.poll.can && !n.poll.voted) || (n.kind == 'signup' && n.open && !n.mine) || (n.kind == 'election' && n.el && ['rec','vote'].includes(n.el.phase) && !n.el.done));
+  const head = openN ? `<em>${openN.poll ? '투표' : openN.kind == 'election' ? '임원 선거' : '참가 신청'}</em>${openN.poll ? '가' : '이'}<br>열려 있어요`
     : nx && days != null && days <= 7 ? `${days == 0 ? '오늘' : days == 1 ? '내일' : W[new Date(nx.starts_at).getDay()] + '요일에'}<br><em>경기</em>가 있어요`
     : '';
   const t0 = h.todo[0];
@@ -1404,15 +1412,29 @@ const noticeRow = n => `<details class="it" style="display:block${n.ended ? ';op
   ${n.body && n.body.trim() != n.title.trim() ? `<div class="txt" style="margin-top:8px">${esc(n.body)}</div>` : ''}
   ${n.edit ? `<div class="row" style="margin-top:8px"><a class="btn b-ghost sm" href="#/notices/edit/${n.id}">수정</a><button class="btn b-red sm" onclick="noticeDel(${n.id})">삭제</button></div>` : ''}</details>`;
 async function noticesPage(mode, nid){
-  const can = ['회장','총무'].includes(ME.role), r = await api('notices');
-  if(mode && can){
+  const can = ['회장','총무'].includes(ME.role), stf = isStaff(), r = await api('notices'); await npMerge(r.list);
+  if(mode && (can || stf)){
     const n = mode == 'edit' ? r.list.find(x => x.id == nid) : null;
     if(mode == 'edit' && !n) return location.replace('#/notices');
-    V(card(n ? '공지 수정' : '공지 쓰기', `<label>제목</label><input id="nt" maxlength="100" placeholder="예) 12월 연말 회식 안내" value="${esc(n ? n.title : '')}">
+    const P = n && n.poll ? (await rpc('npoll', { p_token: TOKEN, p_action: 'get', p_d: { id: n.id } })).poll : null;
+    if(n && !P && !can) return location.replace('#/notice/' + n.id);
+    const qOnly = !can || !!P, qLock = P && P.voters > 0, dl = t => t ? fdt(t).replace(/\./g,'-').replace(' ','T') : '';
+    const qBox = n && !P ? '' : `<div style="background:#EEF4FF;border-radius:16px;padding:14px;margin-top:12px">
+        ${qOnly ? '<div style="font-weight:800;color:#2F6FEB">🗳 투표</div><input type="checkbox" id="nq" checked style="display:none">' : '<label style="display:flex;gap:8px;align-items:center;margin:0;color:#2F6FEB;font-weight:800"><input type="checkbox" id="nq" style="width:auto;margin:0">🗳 투표 넣기</label>'}
+        <div id="nqx" style="${qOnly ? '' : 'display:none'}">
+          ${qLock ? '<div class="hint" style="margin:8px 0 0">이미 투표한 사람이 있어서 선택지·방식은 바꿀 수 없어요.</div>' : ''}
+          <div id="nqo" style="margin-top:8px">${(P ? P.options : ['', '']).map((o, i) => `<input class="nqi" maxlength="60" style="background:#fff;margin-top:6px" placeholder="선택지 ${i + 1}" value="${esc(o)}" ${qLock ? 'disabled' : ''}>`).join('')}</div>
+          ${qLock ? '' : '<a class="link" id="nqadd" style="display:inline-block;margin-top:8px;cursor:pointer">+ 선택지 추가 (최대 10개)</a>'}
+          <label>마감 (선택 · 비우면 운영진이 직접 마감)</label><input type="datetime-local" id="nqd" style="background:#fff" value="${P ? dl(P.deadline) : ''}">
+          <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="nqm" style="width:auto;margin:0" ${P && P.multi ? 'checked' : ''} ${qLock ? 'disabled' : ''}>여러 개 선택 가능</label>
+          <label style="display:flex;gap:8px;align-items:center;margin-top:6px"><input type="checkbox" id="nqa" style="width:auto;margin:0" ${P && P.anon ? 'checked' : ''} ${qLock ? 'disabled' : ''}>익명 (누가 골랐는지 안 보임)</label>
+          <div class="hint" style="margin-top:8px">정식 회원만 투표할 수 있어요 (게스트는 결과만 봐요). 마감 3시간 전에 안 한 회원에게 알림이 가요.</div></div></div>`;
+    V(card(n ? (P ? '투표 공지 수정' : '공지 수정') : can ? '공지 쓰기' : '투표 만들기', `<label>제목</label><input id="nt" maxlength="100" placeholder="예) 12월 연말 회식 안내" value="${esc(n ? n.title : '')}">
       <label>내용</label><textarea id="nb" style="min-height:140px" placeholder="예) 12월 20일(토) 경기 후 ○○식당">${esc(n ? n.body : '')}</textarea>
       <label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="np" style="width:auto;margin:0" ${n && n.pinned ? 'checked' : ''}>상단 고정 (항상 맨 위)</label>
       <label>게시 종료일 (선택, 지나면 홈에서 내려감)</label><input type="date" id="nu" value="${n && n.until ? esc(n.until) : ''}">
-      ${!n || n.kind == 'signup' ? `<div style="background:var(--soft);border-radius:16px;padding:14px;margin-top:12px">
+      ${qBox}
+      ${(!n || n.kind == 'signup') && !P && can ? `<div id="ngbox" style="background:var(--soft);border-radius:16px;padding:14px;margin-top:12px">
         ${n ? `<div style="font-weight:800">${n.survey == 'size' ? '사이즈 조사' : '참가 신청'}</div>` : `<label style="display:flex;gap:8px;align-items:center;margin:0;color:#191F28;font-weight:800"><input type="checkbox" id="ng" style="width:auto;margin:0">참가 신청 받기</label>
         <label style="display:flex;gap:8px;align-items:center;margin:10px 0 0;color:#191F28;font-weight:800"><input type="checkbox" id="ngs" style="width:auto;margin:0">유니폼 사이즈 조사 (상의·하의·등번호)</label>`}
         <div id="ngx" style="${n ? '' : 'display:none'}"><label>신청 마감 (선택)</label><input type="datetime-local" id="nsu" style="background:#fff" value="${n && n.signup_until ? esc(fdt(n.signup_until).replace(/\./g,'-').replace(' ','T')) : ''}">
@@ -1421,9 +1443,20 @@ async function noticesPage(mode, nid){
       <button class="btn" id="ns">${n ? '수정 저장' : '공지 올리기'}</button>`));
     const ngSync = src => { if(src && src.checked){ ($('#ng') == src ? $('#ngs') : $('#ng')).checked = false }
       const on = $('#ng').checked || $('#ngs').checked; $('#ngx').style.display = on ? '' : 'none'; $('#nmlx').style.display = $('#ngs').checked ? 'none' : '' };
-    if($('#ng')){ $('#ng').onchange = () => ngSync($('#ng')); $('#ngs').onchange = () => ngSync($('#ngs')) }
+    if($('#ng')){ $('#ng').onchange = () => { ngSync($('#ng')); if($('#ng').checked && $('#nq')){ $('#nq').checked = false; $('#nqx').style.display = 'none' } };
+      $('#ngs').onchange = () => { ngSync($('#ngs')); if($('#ngs').checked && $('#nq')){ $('#nq').checked = false; $('#nqx').style.display = 'none' } } }
+    if($('#nq') && !qOnly) $('#nq').onchange = () => { $('#nqx').style.display = $('#nq').checked ? '' : 'none';
+      if($('#nq').checked && $('#ng')){ $('#ng').checked = false; $('#ngs').checked = false; ngSync() } };
+    if($('#nqadd')) $('#nqadd').onclick = () => { const k = $('#nqo').querySelectorAll('.nqi').length; if(k >= 10) return toast('선택지는 10개까지');
+      $('#nqo').insertAdjacentHTML('beforeend', `<input class="nqi" maxlength="60" style="background:#fff;margin-top:6px" placeholder="${tr('선택지')} ${k + 1}">`); $('#nqo').lastElementChild.focus() };
     $('#ns').onclick = async () => {
       if(!$('#nt').value.trim()) return toast('제목을 입력하세요');
+      if($('#nq') && $('#nq').checked){
+        const opts = [...document.querySelectorAll('.nqi')].map(x => x.value.trim()).filter(Boolean);
+        if(!qLock && opts.length < 2) return toast('선택지를 2개 이상 입력하세요');
+        const r2 = await rpc('npoll', { p_token: TOKEN, p_action: 'save', p_d: { id: n ? n.id : '', title:$('#nt').value, body:$('#nb').value, pinned:$('#np').checked, until:$('#nu').value,
+          notify:$('#nn').checked, options: opts, multi:$('#nqm').checked, anon:$('#nqa').checked, deadline: $('#nqd').value ? new Date($('#nqd').value).toISOString() : '' } });
+        DIRTY = false; toast(n ? '수정했습니다' : '투표를 올렸습니다'); location.hash = '#/notice/' + r2.id; return }
       const su = $('#nsu') && $('#nsu').value ? new Date($('#nsu').value).toISOString() : '';
       const r2 = await api('noticeSave', { id: n ? n.id : '', title:$('#nt').value, body:$('#nb').value, pinned:$('#np').checked, until:$('#nu').value, notify:$('#nn').checked,
         signup: $('#ng') ? $('#ng').checked : false, survey: $('#ngs') && $('#ngs').checked ? 'size' : '', signup_until: su, memo_label: $('#nml') ? $('#nml').value : '' });
@@ -1433,17 +1466,18 @@ async function noticesPage(mode, nid){
   }
   V(`<div class="hero"><div class="ht" style="font-size:24px">공지</div><div class="hs">총 ${r.list.length}개</div></div>
     <div class="card">${r.list.map(nRow).join('') || empty('아직 공지가 없습니다')}</div>
-    <div class="fabs">${ME.role == '회장' ? '<a class="fab n" href="#/election/new">+ 임원 선거</a>' : ''}${can ? '<a class="fab" href="#/notices/new">+ 공지 쓰기</a>' : ''}</div>`);
+    <div class="fabs">${ME.role == '회장' ? '<a class="fab n" href="#/election/new">+ 임원 선거</a>' : ''}${can ? '<a class="fab" href="#/notices/new">+ 공지 쓰기</a>' : stf ? '<a class="fab" href="#/notices/new">+ 투표 만들기</a>' : ''}</div>`);
 }
 async function noticePage(id){
-  const r = await api('notice', { id:+id }), n = r.n;
+  const [r, PR] = await Promise.all([api('notice', { id:+id }), rpc('npoll', { p_token: TOKEN, p_action: 'get', p_d: { id:+id } }).catch(() => ({}))]), n = r.n, P = PR && PR.poll;
   if(!n) return location.replace('#/notices');
   if(n.kind == 'election') return location.replace('#/election/' + n.election_id);
-  const can = ['회장','총무'].includes(ME.role), sig = n.kind == 'signup';
+  const can = ['회장','총무'].includes(ME.role) || !!(P && P.edit), sig = n.kind == 'signup';
   if(n.survey == 'size') return sizeNotice(r, id);
   V(`<div class="hero"><h1 class="ht" style="font-size:23px;margin:0">${n.pinned ? '' : ''}${esc(n.title)}</h1>
       <div class="hs" style="margin-top:6px">${sig ? `<b style="color:${n.open ? '#C8102E' : '#636E7B'}">${n.open ? '참가 신청' + (n.signup_until ? ' · ' + mdhm(n.signup_until) + '까지' : '') : '신청 마감'}</b> · ` : ''}${fdt(n.created_at).slice(0, 10)}${n.by_name ? ' · ' + esc(n.by_name) : ''}</div>
       ${n.body && n.body.trim() != n.title.trim() ? `<div class="txt" style="margin-top:12px">${esc(n.body)}</div>` : ''}</div>
+    ${P ? npCard(n, P) : ''}
     ${!sig ? '' : n.mine ? `<div class="card" style="display:flex;align-items:center;gap:14px"><span style="width:44px;height:44px;border-radius:50%;background:#E8F7EE;color:#0E7A3D;display:flex;align-items:center;justify-content:center;flex:none">${ico('check')}</span>
         <div class="grow"><div style="font-size:17px;font-weight:800">신청했어요</div><div class="sub">${r.my && r.my.memo ? esc((n.memo_label || '메모') + ': ' + r.my.memo) : n.open ? '마감 전까지 취소할 수 있어요' : '신청이 마감되었어요'}</div></div>
         ${n.open ? '<button class="btn b-ghost sm" id="sc">취소</button>' : ''}</div>`
@@ -1452,6 +1486,7 @@ async function noticePage(id){
     ${sig && isStaff() ? `<a class="card" href="#/signups/${n.id}" style="display:flex;align-items:center;gap:10px"><div class="grow"><div class="sub" style="margin:0">운영진에게만 보여요</div><div style="font-weight:800;font-size:17px">신청 ${n.cnt}명 · 명단 보기</div></div>${ico('chev', 18)}</a>` : ''}
     ${can ? `<div class="row" style="justify-content:center;gap:22px;margin-top:6px"><a class="link" href="#/notices/edit/${n.id}">수정</a><a class="link" style="color:#C8102E;cursor:pointer" onclick="noticeDel(${n.id})">삭제</a></div>` : ''}`);
   if($('#sg')) $('#sg').onclick = async () => { await api('signup', { id:n.id, memo: $('#sm') ? $('#sm').value : '' }); toast('신청했어요'); noticePage(id) };
+  if(P) npBind(n, P, id);
   if($('#sc')) $('#sc').onclick = async () => { if(!await ask('신청을 취소할까요?', { ok:'신청 취소', danger:true })) return; await api('signupCancel', { id:n.id }); toast('취소했어요'); noticePage(id) };
 }
 // ───── 유니폼 사이즈 조사 ─────
@@ -1648,9 +1683,46 @@ async function electionPage(id){
   };
   if($('#ert')) $('#ert').onclick = async () => { await api('electionRevote', { id:e.id, vote_until:new Date($('#erv').value).toISOString() }); toast('재투표를 시작했어요'); EL.pos = 0; electionPage(e.id) };
 }
+// ───── 공지 투표 ─────
+let NPSEL = null;
+function npCard(n, P){
+  const mine = P.mine || [], sel = NPSEL && NPSEL.id == n.id ? NPSEL.c : mine.slice(), max = Math.max(1, ...P.counts), voted = mine.length > 0;
+  const live = P.open && P.can_vote;
+  const opt = (o, i) => { const on = sel.includes(i), c = P.counts[i] || 0, w = P.voters ? Math.round(c / P.voters * 100) : 0;
+    return `<button class="npo${on ? ' on' : ''}" data-i="${i}" ${live ? '' : 'disabled'} aria-pressed="${on}">
+      <div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><span style="text-align:left">${on ? '<b style="color:#2F6FEB">✓</b> ' : ''}${esc(o)}</span><b style="flex:none">${c}표</b></div>
+      <div class="npb"><i style="width:${w}%;background:${c == max && c ? '#2F6FEB' : '#B0B8C1'}"></i></div>
+      ${P.names && P.names[i] && P.names[i].length ? `<div class="npn" style="display:none">${P.names[i].map(esc).join(', ')}</div>` : ''}</button>` };
+  return `<div class="card"><div class="ct"><span>🗳 투표</span><span class="sub" style="margin:0">${P.open ? (P.deadline ? mdhm(P.deadline) + ' 마감' : '진행 중') : '마감됨'}</span></div>
+    <div class="sub" style="margin:0 0 10px">${P.multi ? '여러 개 선택' : '하나만 선택'} · ${P.anon ? '익명' : '이름 공개'} · ${P.voters}/${P.eligible}명 참여</div>
+    ${P.options.map(opt).join('')}
+    ${live ? `<button class="btn" id="npv" style="margin-top:6px">${voted ? '투표 바꾸기' : '투표하기'}</button>${voted ? '<div class="hint" style="text-align:center">마감 전까지 바꿀 수 있어요</div>' : ''}`
+      : P.open && !P.can_vote ? '<div class="hint" style="text-align:center">투표는 정식 회원만 할 수 있어요. 결과는 볼 수 있어요.</div>' : ''}
+    <div class="row" style="justify-content:center;gap:18px;margin-top:8px">${P.names ? '<a class="link" id="npwho" style="cursor:pointer">누가 골랐나 보기 ▾</a>' : ''}
+      ${P.missing && P.missing.length ? `<a class="link" id="npmiss" style="cursor:pointer;color:#636E7B">안 한 사람 ${P.missing.length}명</a>` : ''}
+      ${P.edit ? `<a class="link" id="npcp" style="cursor:pointer;color:#636E7B">결과 복사</a>${P.open ? '<a class="link" id="npcl" style="cursor:pointer;color:#C8102E">지금 마감</a>' : ''}` : ''}</div></div>`;
+}
+function npBind(n, P, id){
+  const live = P.open && P.can_vote;
+  document.querySelectorAll('.npo').forEach(b => b.onclick = () => { if(!live) return; const i = +b.dataset.i;
+    let c = NPSEL && NPSEL.id == n.id ? NPSEL.c : (P.mine || []).slice();
+    c = P.multi ? (c.includes(i) ? c.filter(x => x != i) : [...c, i]) : (c.includes(i) ? [] : [i]);
+    NPSEL = { id: n.id, c }; noticePage(id) });
+  if($('#npv')) $('#npv').onclick = async () => { const c = NPSEL && NPSEL.id == n.id ? NPSEL.c : (P.mine || []);
+    if(!c.length && !(P.mine || []).length) return toast('선택지를 골라 주세요');
+    await rpc('npoll', { p_token: TOKEN, p_action: 'vote', p_d: { id: n.id, choices: c } }); NPSEL = null; toast(c.length ? '투표했어요' : '투표를 취소했어요'); noticePage(id) };
+  if($('#npwho')) $('#npwho').onclick = () => { const on = $('#npwho').textContent.includes('▾'); document.querySelectorAll('.npn').forEach(x => x.style.display = on ? '' : 'none');
+    $('#npwho').textContent = tr(on ? '접기 ▴' : '누가 골랐나 보기 ▾') };
+  if($('#npmiss')) $('#npmiss').onclick = () => ask(`아직 안 한 사람 ${P.missing.length}명`, { msg: P.missing.join(', '), one: 1 });
+  if($('#npcl')) $('#npcl').onclick = async () => { if(!await ask('투표를 지금 마감할까요?', { msg:'마감하면 더 이상 투표할 수 없어요.', ok:'마감' })) return;
+    await rpc('npoll', { p_token: TOKEN, p_action: 'close', p_d: { id: n.id } }); toast('마감했어요'); noticePage(id) };
+  if($('#npcp')) $('#npcp').onclick = () => { const tot = P.voters;
+    copyText(`[WKFC 투표${P.open ? ' 중간' : ''} 결과] ${n.title}\n` + P.options.map((o, i) => `${i + 1}. ${o} — ${P.counts[i]}표${P.names && P.names[i].length ? ' (' + P.names[i].join(', ') + ')' : ''}`).join('\n') + `\n참여 ${tot}/${P.eligible}명`) };
+}
 async function noticeDel(id){
   if(!await ask('이 공지를 삭제할까요?', { ok:'삭제', danger:true })) return;
-  await api('noticeDel', { id }); toast('삭제했습니다'); location.hash = '#/notices';
+  if(NPL[id] || document.querySelector('.npo')) await rpc('npoll', { p_token: TOKEN, p_action: 'del', p_d: { id } }); else await api('noticeDel', { id });
+  toast('삭제했습니다'); location.hash = '#/notices';
 }
 async function reportPage(){
   const [r, VC] = await Promise.all([api('report', { year: RY || '', month: RM }), rpc('vc', { p_token: TOKEN, p_action: 'list', p_d: { year: RY || '', month: RM } }).catch(() => null)]);

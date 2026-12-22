@@ -793,8 +793,9 @@ create or replace function _newbie_kit() returns trigger
 language plpgsql security definer set search_path=public, extensions as $$
 declare kit text; to_ids bigint[];
 begin
- if new.approved and not coalesce(new.dev,false) and new.left_at is null and new.kit_at is null
- and (tg_op = 'INSERT' or not coalesce(old.approved,false)) then
+ -- 게스트는 지급품 없음 · 게스트가 정식 회원이 되면 그때 알림
+ if new.approved and not coalesce(new.dev,false) and new.left_at is null and new.kit_at is null and new.role <> '게스트'
+ and (tg_op = 'INSERT' or not coalesce(old.approved,false) or old.role = '게스트') then
  select string_agg(x #>> '{}', ' · ') into kit from jsonb_array_elements(coalesce((select c.v->'kit' from config c where c.k='ops'),'[]')) x;
  to_ids := array(select id from members where approved and left_at is null and role = '총무' and id <> new.id);
  if cardinality(to_ids) = 0 then to_ids := array(select id from members where approved and left_at is null and role = '회장' and id <> new.id); end if;
@@ -805,7 +806,7 @@ begin
  return new;
 end $$;
 drop trigger if exists newbie_kit on members;
-create trigger newbie_kit after insert or update of approved on members for each row execute function _newbie_kit();
+create trigger newbie_kit after insert or update of approved, role on members for each row execute function _newbie_kit();
 
 -- 화면용: 보기(모든 회원) · 저장/지급 완료(회장·총무)
 create or replace function ops(p_token text, p_action text, p_d jsonb default '{}') returns jsonb
@@ -819,7 +820,7 @@ begin
  if p_action = 'get' then
  return jsonb_build_object('cfg', (select v from config where k='ops'), 'can', can,
  'newbies', case when can or me.role in ('부회장','감독','코치') then coalesce((select jsonb_agg(jsonb_build_object('id',id,'name',name,'size',size,'size_bot',size_bot,'back_no',back_no,'joined_on',joined_on) order by id)
- from members where approved and left_at is null and kit_at is null and not coalesce(dev,false)),'[]'::jsonb) else '[]'::jsonb end);
+ from members where approved and left_at is null and kit_at is null and not coalesce(dev,false) and role <> '게스트'),'[]'::jsonb) else '[]'::jsonb end);
  end if;
  if not can then return _err('회장·총무만 바꿀 수 있습니다'); end if;
  if p_action = 'save' then

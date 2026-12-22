@@ -255,7 +255,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WKFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612161438';
+const APPVER = '202612220948';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -639,7 +639,7 @@ function sheetCopy(t){
 }
 
 // ───── 로그인 / 가입 ─────
-let REGPHOTO = null;
+let REGPHOTO = null, REGGUEST = false;
 function loginView(mode = 'login'){
   $('#nav').style.display = 'none'; $('#lang').style.display = '';
   V(`<div class="login">
@@ -653,15 +653,20 @@ function loginView(mode = 'login'){
           <button id="rp" aria-label="프로필 사진 올리기" style="position:absolute;right:-2px;bottom:0;width:36px;height:36px;border-radius:50%;background:#191F28;color:#fff;border:3px solid #fff;display:flex;align-items:center;justify-content:center;padding:0">${ico('cam', 17)}</button></div>
         <div class="sub" style="text-align:center;margin:10px 0 8px">사진을 올리지 않으면 축구회 로고로 보여요</div>` : ''}
       <label>이름 (실명)</label><input id="ln" autocomplete="username" placeholder="예) 김민수">
-      ${mode=='reg' ? `<label>생년월일 (선택)</label><input id="lbd" inputmode="numeric" placeholder="예) 19900517" autocomplete="bday">
-      <label>등번호 (선택)</label><input id="lbn" inputmode="numeric" maxlength="3" placeholder="예) 10"><div class="sub" id="lbnw" style="color:#C8102E;font-weight:700;display:none">이미 다른 회원이 쓰는 번호예요 (같은 번호도 신청할 수 있어요)</div>
-      <label>유니폼 사이즈 (선택)</label>${sizeSel('상의', '', 'lsz')}${sizeSel('하의', '', 'lszb')}<div class="hint" style="margin-top:6px">옷을 맞출 때 이 사이즈가 기본으로 들어가요. 나중에 내정보에서 바꿀 수 있어요.</div>
+      ${mode=='reg' ? `<label>가입 유형</label><div class="seg" id="lgt" style="margin-bottom:4px"><button type="button" data-g="0" class="${REGGUEST ? '' : 'on'}">정식 회원</button><button type="button" data-g="1" class="${REGGUEST ? 'on' : ''}">장기 게스트</button></div>
+      <div class="hint" id="lgh" style="margin-top:6px">${REGGUEST ? '회비 없이 경기·카풀·평일 운동 등을 함께해요. 등번호·유니폼은 없고, 선거·회의 안건은 정식 회원만 해요.' : '월 회비를 내고 등번호·유니폼을 받아요.'}</div>
+      <label>생년월일 (선택)</label><input id="lbd" inputmode="numeric" placeholder="예) 19900517" autocomplete="bday">
+      <div id="lkit" style="${REGGUEST ? 'display:none' : ''}"><label>등번호 (선택)</label><input id="lbn" inputmode="numeric" maxlength="3" placeholder="예) 10"><div class="sub" id="lbnw" style="color:#C8102E;font-weight:700;display:none">이미 다른 회원이 쓰는 번호예요 (같은 번호도 신청할 수 있어요)</div>
+      <label>유니폼 사이즈 (선택)</label>${sizeSel('상의', '', 'lsz')}${sizeSel('하의', '', 'lszb')}<div class="hint" style="margin-top:6px">옷을 맞출 때 이 사이즈가 기본으로 들어가요. 나중에 내정보에서 바꿀 수 있어요.</div></div>
       <label>추천인 (선택)</label><input id="lrf" maxlength="20" placeholder="소개해 준 회원 실명 (예: 김재원)"><div class="hint" style="margin-top:6px">추천인에게는 축구회에서 작은 감사 선물을 드려요.</div>` : ''}
       <label>비밀번호 (4자 이상)</label><input id="lp" type="password" autocomplete="${mode=='login'?'current':'new'}-password">
       ${mode=='reg' ? '<label>비밀번호 확인</label><input id="lp2" type="password">' : ''}
       <button class="btn" id="lb">${mode=='login' ? '로그인' : '가입 신청'}</button>
       <div class="hint" style="margin-top:12px">${mode=='login' ? '한 번 로그인하면 로그아웃 전까지 자동으로 로그인됩니다. 알림 앱과 사이트는 따로 로그인되고, 같은 종류의 다른 기기에서 로그인하면 이전 기기는 로그아웃됩니다.<br>비밀번호를 잊었다면 회장에게 초기화를 요청하세요. <a class="link" href="manual.html">사용 설명서</a>' : '가입 신청 후 회장이 승인하면 로그인할 수 있습니다. 첫 가입자는 자동으로 회장이 됩니다.'}</div>
     </div></div>`);
+  if($('#lgt')) $('#lgt').querySelectorAll('[data-g]').forEach(x => x.onclick = () => { REGGUEST = x.dataset.g == '1';
+    $('#lgt').querySelectorAll('[data-g]').forEach(y => y.classList.toggle('on', y == x)); $('#lkit').style.display = REGGUEST ? 'none' : '';
+    $('#lgh').textContent = tr(REGGUEST ? '회비 없이 경기·카풀·평일 운동 등을 함께해요. 등번호·유니폼은 없고, 선거·회의 안건은 정식 회원만 해요.' : '월 회비를 내고 등번호·유니폼을 받아요.') });
   if($('#lsz')){ linkSizes('#lsz', '#lszb');
     $('#lbn').oninput = e => { e.target.value = e.target.value.replace(/\D/g, '') };
     $('#lbn').onchange = async () => { const v = $('#lbn').value.trim(); let t = false; if(v) try { t = await rpc('back_taken', { p_no: v }) } catch(_){} $('#lbnw').style.display = t === true ? '' : 'none' } }
@@ -671,9 +676,9 @@ function loginView(mode = 'login'){
     if(mode == 'reg'){
       if(p !== $('#lp2').value) return toast('비밀번호가 서로 다릅니다');
       if(normBirth($('#lbd').value) === null) return toast('생년월일을 8자리로 넣어 주세요 (예: 19900517)');
-      const r = await rpc('register', { p_name:n, p_pw:p, p_photo: REGPHOTO, p_birth: normBirth($('#lbd') && $('#lbd').value) || null, p_back: ($('#lbn') && $('#lbn').value.trim()) || null, p_size: ($('#lsz') && $('#lsz').value) || null, p_size_bot: ($('#lszb') && $('#lszb').value) || null, p_ref: ($('#lrf') && $('#lrf').value.trim()) || null }); if(r.err) return toast(r.err);
-      REGPHOTO = null;
-      if(!r.approved){ toast('가입 신청 완료! 회장 승인 후 로그인하세요'); return loginView('login') }
+      const r = await rpc('register', { p_name:n, p_pw:p, p_photo: REGPHOTO, p_birth: normBirth($('#lbd') && $('#lbd').value) || null, p_back: ($('#lbn') && $('#lbn').value.trim()) || null, p_size: ($('#lsz') && $('#lsz').value) || null, p_size_bot: ($('#lszb') && $('#lszb').value) || null, p_guest: REGGUEST, p_ref: ($('#lrf') && $('#lrf').value.trim()) || null }); if(r.err) return toast(r.err);
+      REGPHOTO = null; REGGUEST = false;
+      if(!r.approved){ toast('가입 신청 완료! 회장·부회장 승인 후 로그인하세요'); return loginView('login') }
     }
     const r = await rpc('login', { p_name:n, p_pw:p, p_kind: IN_APP ? 'app' : 'web' }); if(r.err) return toast(r.err);
     TOKEN = r.token; TK.set(TOKEN); route();
@@ -1833,7 +1838,7 @@ async function matchesPage(){
     ${ATTEND ? '<a class="btn b-ghost" style="text-align:center;margin-top:16px" href="#/attend-rank">연간 출석 순위 ›</a>' : ''}
     <a class="btn b-ghost" style="text-align:center;margin-top:${ATTEND ? 8 : 16}px" href="#/opps">상대팀 공략 ›</a>
     <a class="btn b-ghost" style="text-align:center;margin-top:8px" href="#/videos">경기 영상 보기 ›</a>
-    <div class="fabs">${ME.role != '게스트' ? '<a class="fab" href="#/meetup/new" style="background:#2F6FEB;box-shadow:0 8px 20px rgba(47,111,235,.28)">+ 평일 운동 모집</a>' : ''}${isStaff() ? '<a class="fab" href="#/match/new">+ 경기 등록</a>' : ''}</div>`);
+    <div class="fabs">${ME ? '<a class="fab" href="#/meetup/new" style="background:#2F6FEB;box-shadow:0 8px 20px rgba(47,111,235,.28)">+ 평일 운동 모집</a>' : ''}${isStaff() ? '<a class="fab" href="#/match/new">+ 경기 등록</a>' : ''}</div>`);
 }
 // ───── 평일 운동 (회원 모집 · 연말 시상·MVP 제외) ─────
 const muApi = (action, d = {}) => rpc('meetups', { p_token: TOKEN, p_action: action, p_d: d }).then(r => { if(r && r.err){ toast(r.err); throw new Error(r.err) } return r });
@@ -2175,7 +2180,7 @@ async function matchDetail(id){
       <div class="sub" style="margin:14px 0 2px;font-weight:700">아직 안 함</div><div class="txt">${r.missing.map(esc).join(', ') || '모두 출책했어요'}</div>
       ${isStaff() && r.missing.length && m.open ? '<button class="btn b-ghost" id="rmd">안 한 회원에게 알림 보내기</button>' : ''}
       <button class="btn b-ink" id="jl2">위챗 接龙 문구 복사</button></div>` : ''}
-    ${m.open && !m.canceled && ME.role != '게스트' ? `<div class="card"><div class="ct"><span>게스트 신청 링크</span><span class="sub" style="margin:0">${LG.length ? '링크 신청 ' + LG.length + '명' : ''}</span></div>
+    ${m.open && !m.canceled ? `<div class="card"><div class="ct"><span>게스트 신청 링크</span><span class="sub" style="margin:0">${LG.length ? '링크 신청 ' + LG.length + '명' : ''}</span></div>
       <div class="hint" style="margin:0 0 8px">용병·지인에게 보내면 로그인 없이 이름과 위챗 ID만 넣고 신청해요. 신청하면 바로 참석으로 들어가고 운영진에게 알림이 가요. 중국어 휴대폰에서는 중국어로 보여요.</div>
       <button class="btn" id="glink">링크 복사해서 위챗에 공유</button></div>` : ''}
     ${!m.canceled && new Date(m.starts_at) > new Date(Date.now() - 3 * 3600e3) ? '<div id="carpool"></div>' : ''}
@@ -2253,7 +2258,7 @@ async function reqsPage(open){
     $('#rf').innerHTML = `<label style="margin-top:12px">제목</label><input id="rt" placeholder="예) 토요일 경기 시간 변경 요청">
       <label>내용</label><textarea id="rb" placeholder="자세한 내용"></textarea><button class="btn b-green" id="rs">보내기</button>`;
     $('#rs').onclick = async e => { e.target.disabled = true;
-      try { await api('reqSave', { title:$('#rt').value.trim(), body:$('#rb').value }); toast('요청을 보냈습니다'); reqsPage() } catch(x){ e.target.disabled = false } };
+      try { await rpc('mem', { p_token: TOKEN, p_action: 'req', p_d: { title:$('#rt').value.trim(), body:$('#rb').value } }); toast('요청을 보냈습니다'); reqsPage() } catch(x){ e.target.disabled = false } };
   };
   if(open){ const el = $('#q' + open); if(el){ el.scrollIntoView({ block:'center' }); el.style.boxShadow = '0 0 0 2px #FFC83D' } }
 }
@@ -2319,8 +2324,10 @@ async function org(){
 // #/me 는 한눈에 보는 요약, 자세한 항목은 #/me/<항목> 하위 화면으로 분리
 async function mePage(sec){
   if(!sec) await apiQuiet('me').then(x => { if(x && x.me) Object.assign(ME, x.me) }).catch(() => {});  // 내정보는 항상 최신 사진·정보로
-  const r = await api('mePage'), boss = isAdm(), realBoss = ME.role == '회장', can = ['회장','총무'].includes(ME.role) || !!ME.dev, syncOk = ['회장','부회장'].includes(ME.role) || !!ME.dev;
-  const others = r.users.filter(u => u.approved && u.id != ME.id), waiting = r.users.filter(u => !u.approved).length;
+  const r = await api('mePage'), boss = isAdm(), mgr = boss || ['부회장','총무'].includes(ME.role), realBoss = ME.role == '회장', can = ['회장','총무'].includes(ME.role) || !!ME.dev, syncOk = ['회장','부회장'].includes(ME.role) || !!ME.dev;
+  const others = r.users.filter(u => u.approved && u.id != ME.id);
+  let waiting = r.users.filter(u => !u.approved).length;
+  if(mgr && !boss && !sec) try { const M = await rpc('mem', { p_token: TOKEN, p_action: 'list', p_d: {} }); waiting = (M.users || []).filter(u => !u.approved).length } catch(_){}
   const unread = r.notis.filter(n => !n.read).length;
   const back = '';
   const notiRow = n => `<a class="it ${n.read?'':'unread'}" href="${esc(safeLink(n.link))}"><div class="grow"><div style="font-weight:${n.read?400:700}">${esc(n.title)}</div><div class="sub">${esc(n.body)} · ${fdt(n.created_at)}</div></div><span class="link">›</span></a>`;
@@ -2331,9 +2338,9 @@ async function mePage(sec){
   if(!sec){
     const md = await apiQuiet('myDues');
     const un = md ? md.months.filter(x => x.status == '미납' && (md.year < new Date().getFullYear() || x.m <= new Date().getMonth() + 1)).length : 0;
-    const mine = [tile('bell', '알림', '#/me/noti', unread), md ? tile('wallet', '내 회비', '#/me/dues', un) : '', tile('car', '내 차량 · 픽업 위치', '#/me/car', ME.car ? '차 등록됨' : ''), tile('shirt', '등번호 · 사이즈', 'meSize()', szText(ME) || '입력 안 함'), tile('cake', '생년월일', 'meBirth()', ME.birth ? ME.birth.replace(/-/g, '.') : '입력 안 함'), tile('lock', '비밀번호 변경', 'mePw()'),
+    const mine = [tile('bell', '알림', '#/me/noti', unread), md ? tile('wallet', '내 회비', '#/me/dues', un) : '', tile('car', '내 차량 · 픽업 위치', '#/me/car', ME.car ? '차 등록됨' : ''), ME.role == '게스트' ? '' : tile('shirt', '등번호 · 사이즈', 'meSize()', szText(ME) || '입력 안 함'), tile('cake', '생년월일', 'meBirth()', ME.birth ? ME.birth.replace(/-/g, '.') : '입력 안 함'), tile('lock', '비밀번호 변경', 'mePw()'),
       tile('globe', LANG === 'zh' ? '한국어' : '中文', "$('#lang').click()"), tile('book', '사용 설명서', 'manual.html?r=' + manualRole()), tile('down', '결제내역 CSV', 'meCsv()'), window.WXFCApp ? tile('phone', '알림 앱 링크 복사 (회원 공유용)', "copyText(location.origin + '/app/wxfc.apk')") : /Android/i.test(navigator.userAgent) ? tile('phone', '알림 앱 (폰 팝업 알림)', 'app/wxfc.apk') : ''].join('');
-    const adm = [STAFF.includes(ME.role) || ME.dev ? tile('box', '총무 업무 · 용품', '#/ops') : '', can ? tile('mega', '공지', '#/notices') : '', boss ? tile('people', '회원 관리', '#/me/members', waiting) : '',
+    const adm = [STAFF.includes(ME.role) || ME.dev ? tile('box', '총무 업무 · 용품', '#/ops') : '', can ? tile('mega', '공지', '#/notices') : '', mgr ? tile('people', '회원 관리', '#/me/members', waiting) : '',
       syncOk ? tile('video', '영상 연동', '#/me/sync') : '', boss ? tile('down', '백업', '#/me/backup') : '', realBoss ? tile('swap', '회장 인계', '#/me/handover') : ''].join('');
     V(`<div class="hero" style="display:flex;align-items:center;gap:16px"><div style="position:relative;flex:none">${avi(ME.photo, 68, '내 프로필 사진')}
           <button aria-label="사진 바꾸기" onclick="photoMenu()" style="position:absolute;right:-6px;bottom:-6px;width:36px;height:36px;border-radius:50%;background:#191F28;color:#fff;border:2px solid #fff;display:flex;align-items:center;justify-content:center;padding:0">${ico('cam', 14)}</button></div>
@@ -2410,19 +2417,37 @@ async function mePage(sec){
   }
   if(sec == 'notice') return location.replace('#/notices');
 
-  if(sec == 'members' && boss){
-    setTimeout(() => rpc('refs', { p_token: TOKEN, p_action: 'list', p_d: {} }).then(x => { const P = ((x && x.list) || []).filter(z => !z.approved && !z.left), b = $('#refpend'); if(!b || !P.length) return;
-      b.innerHTML = `<div class="hint" style="margin:0 0 8px;background:var(--soft);border-radius:10px;padding:8px 10px">가입 신청 추천인 · ${P.map(z => `<b>${esc(z.name)}</b> ← ${esc(z.ref)}`).join(' · ')}</div>` }).catch(() => {}), 0);
-    return V(back + '<div id="refpend"></div>' + card('회원 관리', `<div class="hint" style="margin-bottom:8px">영상 버튼 = 영상 관리 권한 (새 영상 가져오기 · 제목/경기 연결 · 숨기기). 빨간색이면 권한 있음. 회장은 항상 가능합니다.</div>`
-      + r.users.filter(u => !u.left_at).map(u => `<div class="it">${avi(u.photo, 40)}<div class="grow">${esc(u.name)}${u.left_at ? ' <span class="tag t-no">탈퇴</span>' : ''}<div class="sub">${u.back_no ? '#' + esc(u.back_no) + ' · ' : ''}${u.size ? esc(u.size) + ' · ' : ''}${u.birth ? esc(u.birth.replace(/-/g, '.')) + ' · ' : ''}${u.approved ? esc(u.role) + (u.position ? ' · ' + esc(u.position) : '') + (u.video_admin && u.role != '회장' ? ' · 영상 관리' : '') : '가입 승인 대기'}</div></div>
-        <div class="row">${!u.approved ? `<button class="btn b-green sm" onclick="setU(${u.id},{approved:true})">승인</button><button class="btn b-red sm" onclick="delU(${u.id},'${esc(u.name)}')">거절</button>`
-        : u.id == ME.id ? '<span class="sub">본인</span>' : u.dev && !ME.dev ? '<span class="tag t-ok">최고 관리자</span>' : `<select style="width:auto;margin:0;padding:7px 10px" onchange="setU(${u.id},{role:this.value})">${[...(ME.dev ? ['회장'] : []),'회원',...STAFF.slice(1),'게스트'].map(x => `<option ${u.role==x?'selected':''}>${x}</option>`).join('')}</select>
-          <button class="btn ${u.video_admin ? 'b-green' : 'b-ghost'} sm" title="영상 관리 권한" aria-label="영상 관리 권한" onclick="setU(${u.id},{video_admin:${!u.video_admin}})" style="display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:36px">${ico('video', 18)}</button>
-          <button class="btn b-ghost sm" onclick="more(${u.id},'${esc(u.name)}','${esc(u.position)}')">⋯</button>`}</div></div>`).join(''))
-      + (() => { const L = r.users.filter(u => u.left_at).sort((a, b) => String(b.left_at).localeCompare(String(a.left_at)) || a.name.localeCompare(b.name));
+  if(sec == 'members' && mgr){
+    const M = await rpc('mem', { p_token: TOKEN, p_action: 'list', p_d: {} }), P = M.perm || {}, U = M.users || [], ap = P.boss || P.vice;
+    setTimeout(() => rpc('refs', { p_token: TOKEN, p_action: 'list', p_d: {} }).then(x => { const L = ((x && x.list) || []).filter(z => !z.approved && !z.left), b = $('#refpend'); if(!b || !L.length) return;
+      b.innerHTML = `<div class="hint" style="margin:0 0 8px;background:var(--soft);border-radius:10px;padding:8px 10px">가입 신청 추천인 · ${L.map(z => `<b>${esc(z.name)}</b> ← ${esc(z.ref)}`).join(' · ')}</div>` }).catch(() => {}), 0);
+    const opts = u => P.boss ? [...(P.dev ? ['회장'] : []), '회원', '부회장', '총무', '감독', '코치', '게스트'] : P.vice ? (['회장','부회장'].includes(u.role) ? null : ['회원', '총무', '감독', '코치', '게스트'])
+      : (['회원','게스트'].includes(u.role) ? ['회원', '게스트'] : null);
+    const locked = u => (u.role == '회장' && !P.boss) || (P.sec && u.role == '부회장');
+    const guide = P.boss ? '가입 승인·역할·비밀번호·탈퇴 처리 모두 할 수 있어요. 영상 버튼 = 영상 관리 권한 (빨간색이면 있음).'
+      : P.vice ? '가입 승인(회장·부회장 중 한 명이 승인하면 끝), 역할 변경, 비밀번호 초기화, 탈퇴 처리를 할 수 있어요. 회장·부회장 지정은 회장만 해요.'
+      : '회원↔게스트 전환, 비밀번호 초기화, 등번호·사이즈 수정을 할 수 있어요. 가입 승인은 회장·부회장이 해요.';
+    const row = u => {
+      const kind = u.role == '게스트' ? '<span class="tag" style="background:#EEF0F3;color:#5F6B7A">게스트</span>' : '';
+      const sub = !u.approved ? `가입 승인 대기 · ${u.role == '게스트' ? '게스트로 신청' : '정식 회원으로 신청'}`
+        : `${u.role != '게스트' && u.back_no ? '#' + esc(u.back_no) + ' · ' : ''}${u.role != '게스트' && u.size ? esc(u.size) + ' · ' : ''}${u.birth ? esc(u.birth.replace(/-/g, '.')) + ' · ' : ''}${esc(u.role)}${u.position ? ' · ' + esc(u.position) : ''}${u.video_admin && u.role != '회장' ? ' · 영상 관리' : ''}`;
+      let act;
+      if(!u.approved) act = `<select style="width:auto;margin:0;padding:7px 10px" onchange="mU('pending_guest',${u.id},{guest:this.value=='게스트'})">${['회원','게스트'].map(x => `<option ${(u.role == '게스트') == (x == '게스트') ? 'selected' : ''}>${x}</option>`).join('')}</select>`
+        + (ap ? `<button class="btn b-green sm" onclick="mU('approve',${u.id})">승인</button><button class="btn b-red sm" onclick="rejU(${u.id},'${esc(u.name)}')">거절</button>` : '');
+      else if(u.id == ME.id) act = '<span class="sub">본인</span>';
+      else if(u.dev && !ME.dev) act = '<span class="tag t-ok">최고 관리자</span>';
+      else if(locked(u)) act = `<span class="sub">${esc(u.role)}</span>`;
+      else { const o = opts(u);
+        act = (o ? `<select style="width:auto;margin:0;padding:7px 10px" onchange="roleU(${u.id},this.value,'${esc(u.name)}')">${o.map(x => `<option ${u.role == x ? 'selected' : ''}>${x}</option>`).join('')}</select>` : `<span class="sub">${esc(u.role)}</span>`)
+          + (P.boss ? `<button class="btn ${u.video_admin ? 'b-green' : 'b-ghost'} sm" title="영상 관리 권한" aria-label="영상 관리 권한" onclick="mU('video',${u.id},{on:${!u.video_admin}})" style="display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:36px">${ico('video', 18)}</button>` : '')
+          + `<button class="btn b-ghost sm" onclick="more(${u.id},'${esc(u.name)}','${esc(u.position || '')}',${JSON.stringify(JSON.stringify({ b:u.back_no || '', s:u.size || '', sb:u.size_bot || '', g:u.role == '게스트' })).replace(/"/g, '&quot;')})">⋯</button>` }
+      return `<div class="it">${avi(u.photo, 40)}<div class="grow">${esc(u.name)} ${kind}<div class="sub">${sub}</div></div><div class="row">${act}</div></div>` };
+    MPERM = P;
+    return V(back + '<div id="refpend"></div>' + card('회원 관리', `<div class="hint" style="margin-bottom:8px">${guide}</div>` + U.filter(u => !u.left_at).map(row).join(''))
+      + (() => { const L = U.filter(u => u.left_at).sort((a, b) => String(b.left_at).localeCompare(String(a.left_at)) || a.name.localeCompare(b.name));
         return `<details class="card" id="leftbox" style="padding:14px 18px"${LEFTOPEN ? ' open' : ''}><summary style="cursor:pointer;font-weight:800;font-size:16px;list-style:none;display:flex;align-items:center;justify-content:space-between">탈퇴자 명단 (${L.length}명)<span class="sub" style="margin:0;font-weight:600">${LEFTOPEN ? '접기 ▴' : '더보기 ▾'}</span></summary><div style="margin-top:10px"><div class="hint" style="margin-bottom:8px">회원 삭제를 누르면 여기로 옮겨져요 (휴지통). 로그인·명단·알림에서 빠지고 기록은 남아요. <b>완전 삭제</b>해야 정말로 지워져요.</div>`
           + (L.map(u => `<div class="it">${avi(u.photo, 40)}<div class="grow">${esc(u.name)}<div class="sub" style="margin:0">${u.back_no ? '#' + esc(u.back_no) + ' · ' : ''}탈퇴 ${esc(String(u.left_at).replace(/-/g, '.'))}</div></div>
-            <div class="row"><button class="btn b-ghost sm" onclick="restoreU(${u.id},'${esc(u.name)}')">복귀</button><button class="btn b-red sm" onclick="delU(${u.id},'${esc(u.name)}',1)">완전 삭제</button></div></div>`).join('') || '<div class="sub">없어요</div>') + '</div></details>' })());
+            <div class="row">${ap ? `<button class="btn b-ghost sm" onclick="restoreU(${u.id},'${esc(u.name)}')">복귀</button>` : ''}${P.boss ? `<button class="btn b-red sm" onclick="delU(${u.id},'${esc(u.name)}',1)">완전 삭제</button>` : ''}</div></div>`).join('') || '<div class="sub">없어요</div>') + '</div></details>' })());
   }
   if(sec == 'handover' && realBoss){
     V(back + card('회장 인계', `<div class="hint" style="margin-bottom:8px">새 회장을 선택하면 권한이 넘어가고 나는 일반 회원이 됩니다.</div>
@@ -2540,19 +2565,34 @@ async function setU(id, d){ await api('setUser', { id, ...d }); toast('변경 �
 async function delU(id, n, hard){ if(!await ask(hard ? `${n}님을 완전히 삭제할까요?` : `${n}님의 가입 신청을 거절할까요?`, { msg: hard ? '되돌릴 수 없어요. 회비·출책 기록에서도 이름이 빠집니다.' : '', ok: hard ? '완전 삭제' : '거절', danger:true })) return; await api('delUser', { id }); toast(hard ? '완전히 삭제했어요' : '거절했어요'); route() }
 let LEFTOPEN = false;
 document.addEventListener('toggle', e => { if(e.target.id == 'leftbox'){ LEFTOPEN = e.target.open; const t = e.target.querySelector('summary .sub'); if(t) t.textContent = LEFTOPEN ? '접기 ▴' : '더보기 ▾' } }, true);
-async function leaveU(id, n){ if(!await ask(`${n}님을 탈퇴 처리할까요?`, { msg:'탈퇴자 명단으로 옮겨져요. 로그인·명단·알림에서 빠지고, 언제든 복귀할 수 있어요. 임원이면 일반 회원으로 바뀌어요.', ok:'탈퇴 처리', danger:true })) return; await api('leaveUser', { id }); toast('탈퇴자 명단으로 옮겼어요'); route() }
-async function restoreU(id, n){ if(!await ask(`${n}님을 회원으로 복귀할까요?`, { ok:'복귀' })) return; await api('restoreUser', { id }); toast('복귀했어요'); route() }
-async function more(id, n, pos){
+async function leaveU(id, n){ if(!await ask(`${n}님을 탈퇴 처리할까요?`, { msg:'탈퇴자 명단으로 옮겨져요. 로그인·명단·알림에서 빠지고, 언제든 복귀할 수 있어요. 임원이면 일반 회원으로 바뀌어요.', ok:'탈퇴 처리', danger:true })) return; await rpc('mem', { p_token: TOKEN, p_action: 'leave', p_d: { id } }); toast('탈퇴자 명단으로 옮겼어요'); route() }
+async function restoreU(id, n){ if(!await ask(`${n}님을 회원으로 복귀할까요?`, { ok:'복귀' })) return; await rpc('mem', { p_token: TOKEN, p_action: 'restore', p_d: { id } }); toast('복귀했어요'); route() }
+let MPERM = {};
+async function mU(a, id, d = {}){ await rpc('mem', { p_token: TOKEN, p_action: a, p_d: { id, ...d } }); toast(a == 'approve' ? '승인했어요' : '변경 완료'); route() }
+async function roleU(id, r, n){
+  if(r == '회장') return setU(id, { role: r });
+  if(r == '게스트' && !await ask(`${n}님을 게스트로 바꿀까요?`, { msg:'회비 대상에서 빠지고, 총무의 지급품 준비 목록·알림에서도 사라져요. 가입한 달이거나 회비를 낸 적이 없으면 처음부터 게스트로 봐요.', ok:'게스트로' })) return route();
+  if(r == '회원' && !await ask(`${n}님을 정식 회원으로 바꿀까요?`, { msg:'이번 달부터 회비 대상이 되고, 지급품이 없으면 총무에게 지급품 준비 알림이 가요.', ok:'회원으로' })) return route();
+  mU('role', id, { role: r });
+}
+async function rejU(id, n){ if(!await ask(`${n}님의 가입 신청을 거절할까요?`, { ok:'거절', danger:true })) return; mU('reject', id) }
+async function more(id, n, pos, info){
+  const I = info ? JSON.parse(info) : {}, P = MPERM;
   const m = document.createElement('div'); m.className = 'modal';
   m.innerHTML = `<div class="sheet"><div style="font-weight:800;font-size:17px;margin-bottom:4px">${esc(n)}</div>
-    <button class="btn b-ghost" data-a="1">직책 이름 변경</button><button class="btn b-ghost" data-a="2">비밀번호 초기화</button>
-    <button class="btn b-red" data-a="3">회원 삭제 (탈퇴자 명단으로)</button><button class="btn b-ghost" data-a="0">닫기</button></div>`;
+    ${P.boss ? '<button class="btn b-ghost" data-a="1">직책 이름 변경</button>' : ''}<button class="btn b-ghost" data-a="2">비밀번호 초기화</button>
+    ${I.g ? '' : '<button class="btn b-ghost" data-a="4">등번호 · 사이즈 수정</button>'}
+    ${P.boss || P.vice ? '<button class="btn b-red" data-a="3">회원 삭제 (탈퇴자 명단으로)</button>' : ''}<button class="btn b-ghost" data-a="0">닫기</button></div>`;
   document.body.appendChild(m);
   const c = await new Promise(r => { m.onclick = e => { const b = e.target.closest('[data-a]'); if(b || e.target === m){ m.remove(); r(b ? b.dataset.a : '0') } } });
-  if(c == '1'){ const p = await ask('직책 이름 (비우면 삭제)', { inputs:[{ ph:'예) 감독, 경기이사', value:pos }], ok:'저장' }); if(p !== null) setU(id, { position:p.trim() }) }
+  if(c == '1'){ const p = await ask('직책 이름 (비우면 삭제)', { inputs:[{ ph:'예) 감독, 경기이사', value:pos }], ok:'저장' }); if(p !== null) mU('position', id, { position:p.trim() }) }
   else if(c == '2'){ const p = await ask('새 임시 비밀번호 (4자 이상)', { inputs:[{ ph:'임시 비밀번호' }], ok:'초기화' });
-    if(p){ await setU(id, { pw:p }); ask(`${n}님의 비밀번호가 "${p}"(으)로 바뀌었습니다.`, { msg:'본인에게 알려 주세요.', one:1 }) } }
+    if(p){ await rpc('mem', { p_token: TOKEN, p_action: 'pw', p_d: { id, pw:p } }); ask(`${n}님의 비밀번호가 "${p}"(으)로 바뀌었습니다.`, { msg:'본인에게 알려 주세요.', one:1 }) } }
   else if(c == '3') leaveU(id, n);
+  else if(c == '4'){ const SZ = ['선택', ...SIZES];
+    const v = await ask(`${n}님 등번호 · 사이즈`, { inputs:[{ label:'등번호', ph:'예) 10', type:'text', value:I.b }, { label:'상의 사이즈', opts:SZ, value:I.s || '선택' }, { label:'하의 사이즈', opts:SZ, value:I.sb || I.s || '선택' }], ok:'저장' });
+    if(v){ if(v[0].trim() && !/^\d{1,3}$/.test(v[0].trim())) return toast('등번호는 숫자 3자리까지');
+      mU('size', id, { back_no: v[0].trim(), size: v[1] == '선택' ? '' : v[1], size_bot: v[2] == '선택' ? '' : v[2] }) } }
 }
 
 // ───── 라우터 ─────
@@ -2573,22 +2613,23 @@ async function loadMe(){ const r = await api('me'); ME = r.me; setBadge(r.unread
 // 초기 비밀번호(1234)로 들어온 회원: 비밀번호 변경 + 생년월일 + 등번호·유니폼 사이즈 확인
 let FIRSTSHOWN = false, FIRSTV = null;
 async function firstLogin(){
-  const SZ = ['선택', ...SIZES], pv = FIRSTV || ['', '', ME.birth ? String(ME.birth).replace(/-/g, '') : '', ME.back_no || '', ME.size || '선택', ME.size_bot || ME.size || '선택'];
-  const v = await ask(`${ME.name}님, 환영해요!\n처음 한 번만 정보를 확인해 주세요`, { msg:'지금은 초기 비밀번호(1234)라서 다른 사람이 들어올 수 있어요. 새 비밀번호로 바꿔 주세요.\n등번호·사이즈는 기존 명단에서 가져왔어요. 다르면 고쳐 주세요.',
+  const GU = ME.role == '게스트', SZ = ['선택', ...SIZES], pv = FIRSTV || ['', '', ME.birth ? String(ME.birth).replace(/-/g, '') : '', ME.back_no || '', ME.size || '선택', ME.size_bot || ME.size || '선택'];
+  const v = await ask(`${ME.name}님, 환영해요!\n처음 한 번만 정보를 확인해 주세요`, { msg:'지금은 초기 비밀번호(1234)라서 다른 사람이 들어올 수 있어요. 새 비밀번호로 바꿔 주세요.' + (GU ? '' : '\n등번호·사이즈는 기존 명단에서 가져왔어요. 다르면 고쳐 주세요.'),
     inputs:[{ label:'새 비밀번호 (4자 이상)', ph:'새 비밀번호', pw:1 }, { ph:'새 비밀번호 확인', pw:1 },
-      { label:'생년월일', ph:'예) 19900517', type:'text', value: pv[2] }, { label:'등번호 (선택)', ph:'예) 10', type:'text', value: pv[3] },
-      { label:'상의 사이즈', opts: SZ, value: pv[4] }, { label:'하의 사이즈', opts: SZ, value: pv[5] }], ok:'저장', cancel:'나중에' });
+      { label:'생년월일', ph:'예) 19900517', type:'text', value: pv[2] }, ...(GU ? [] : [{ label:'등번호 (선택)', ph:'예) 10', type:'text', value: pv[3] },
+      { label:'상의 사이즈', opts: SZ, value: pv[4] }, { label:'하의 사이즈', opts: SZ, value: pv[5] }])], ok:'저장', cancel:'나중에' });
   if(!v) return toast('다음 로그인 때 다시 안내할게요');
+  if(GU) v.push('', '선택', '선택');
   FIRSTV = ['', '', v[2], v[3], v[4], v[5]]; const again = m => { toast(m); setTimeout(firstLogin, 900) };
   if(v[0].length < 4) return again('새 비밀번호를 4자 이상 넣어 주세요');
   if(v[0] !== v[1]) return again('새 비밀번호가 서로 다릅니다');
   const b = normBirth(v[2]); if(!b) return again('생년월일을 8자리로 넣어 주세요 (예: 19900517)');
   const no = v[3].trim(); if(no && !/^\d{1,3}$/.test(no)) return again('등번호는 숫자 3자리까지');
-  if(v[4] == '선택' || v[5] == '선택') return again('상의·하의 사이즈를 고르세요');
+  if(!GU && (v[4] == '선택' || v[5] == '선택')) return again('상의·하의 사이즈를 고르세요');
   try { await api('setPwFirst', { new: v[0] }) } catch(e){ return setTimeout(firstLogin, 900) }
   ME.pw_reset = false; FIRSTV = null;
   try { await api('setBirth', { birth: b }); ME.birth = b;
-    const r = await api('setProfile', { back_no: no, size: v[4], size_bot: v[5] }); Object.assign(ME, { back_no: no || null, size: v[4], size_bot: v[5] });
+    const r = GU ? {} : await api('setProfile', { back_no: no, size: v[4], size_bot: v[5] }); if(!GU) Object.assign(ME, { back_no: no || null, size: v[4], size_bot: v[5] });
     toast(r.taken_by ? `저장했어요 · 등번호 ${no}번은 ${r.taken_by}님도 쓰고 있어요` : '저장했어요. 다음부터 새 비밀번호로 로그인하세요') } catch(_){}
 }
 const ROUTES = [

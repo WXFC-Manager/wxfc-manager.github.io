@@ -174,7 +174,6 @@ begin
    'key', case when m.guest_key is not null then m.id||'-'||m.guest_key end);
  end if;
  if p_action = 'link' then
-  if me.role = '게스트' then return jsonb_build_object('err','게스트는 이용할 수 없습니다'); end if;
   if m.guest_key is null then update matches set guest_key = encode(gen_random_bytes(9),'hex') where id=m.id returning * into m; end if;
   return jsonb_build_object('key', m.id||'-'||m.guest_key);
  end if;
@@ -249,7 +248,7 @@ begin
 
  ys := make_timestamptz(y,1,1,0,0,0,'Asia/Shanghai'); ye := make_timestamptz(y+1,1,1,0,0,0,'Asia/Shanghai');
  with mm as (select id, starts_at from matches where starts_at >= ys and starts_at < ye and starts_at < now() and not coalesce(canceled,false)),
- mem as (select id, name, joined_on from members where approved and left_at is null and not coalesce(dev,false)),
+ mem as (select id, name, joined_on from members where approved and left_at is null and not coalesce(dev,false) and role <> '게스트'),
  st0 as (select x.id, x.name, x.joined_on,
    (select count(*) from mm where x.joined_on is null or mm.starts_at >= x.joined_on) total0,
    (select count(*) from attends a join mm on mm.id=a.match_id where a.member_id=x.id and a.status='참석') yes,
@@ -281,8 +280,9 @@ grant execute on function awards(text,text,jsonb) to anon, authenticated;
 alter table members add column if not exists referrer_id bigint references members(id) on delete set null;
 alter table members add column if not exists ref_paid_at timestamptz;
 drop function if exists register(text,text,text,text,text,text,text);
+drop function if exists register(text,text,text,text,text,text,text,text);
 create or replace function register(p_name text, p_pw text, p_photo text default null, p_birth text default null,
- p_back text default null, p_size text default null, p_size_bot text default null, p_ref text default null) returns jsonb
+ p_back text default null, p_size text default null, p_size_bot text default null, p_ref text default null, p_guest boolean default false) returns jsonb
 language plpgsql security definer set search_path=public, extensions as $$
 declare n int; m members; b date; rid bigint;
 begin
@@ -302,19 +302,23 @@ begin
   select id into rid from members where name = trim(p_ref) and approved and left_at is null and not coalesce(dev,false) and role <> '게스트';
   if rid is null then return _err('추천인 이름을 확인하세요 (회원 실명 그대로)'); end if;
  end if;
+ p_guest := coalesce(p_guest,false) and n > 0;  -- 장기 게스트: 등번호·사이즈 없이 게스트로 가입 (승인은 회장·부회장)
+ if p_guest then p_back := null; p_size := null; p_size_bot := null; end if;
  insert into members(name,pw,role,approved,photo,birth,back_no,size,size_bot,referrer_id)
- values(p_name, crypt(p_pw, gen_salt('bf')), case when n=0 then '회장' else '회원' end, n=0, nullif(p_photo,''), b,
+ values(p_name, crypt(p_pw, gen_salt('bf')), case when n=0 then '회장' when p_guest then '게스트' else '회원' end, n=0, nullif(p_photo,''), b,
  nullif(p_back,''), nullif(p_size,''), coalesce(nullif(p_size_bot,''), nullif(p_size,'')), rid) returning * into m;
- if n > 0 then perform _notify(_ids(array['회장']), '가입 신청', m.name||'님이 가입을 신청했습니다'||coalesce(' (추천: '||(select name from members where id=rid)||')',''), '#/me/members'); end if;
+ if n > 0 then perform _notify(_ids(array['회장','부회장']), case when p_guest then '가입 신청 (게스트)' else '가입 신청' end, m.name||'님이 '||case when p_guest then '게스트로 ' else '' end||'가입을 신청했습니다'||coalesce(' (추천: '||(select name from members where id=rid)||')',''), '#/me/members'); end if;
  return jsonb_build_object('ok',true,'approved',m.approved);
 end $$;
-grant execute on function register(text,text,text,text,text,text,text,text) to anon, authenticated;
+grant execute on function register(text,text,text,text,text,text,text,text,boolean) to anon, authenticated;
+notify pgrst, 'reload schema';
 
 create or replace function _ref_notify() returns trigger
 language plpgsql security definer set search_path=public, extensions as $$
 declare r members; to_ids bigint[];
 begin
- if new.approved and new.referrer_id is not null and (tg_op = 'INSERT' or not coalesce(old.approved,false)) then
+ if new.approved and new.referrer_id is not null and new.role <> '게스트' and new.ref_paid_at is null
+  and (tg_op = 'INSERT' or not coalesce(old.approved,false) or old.role = '게스트') then  -- 게스트 가입은 보상 없음 · 정식 회원이 될 때 알림
   select * into r from members where id = new.referrer_id;
   if r.id is null then return new; end if;
   perform _notify(array[r.id], '🎉 추천한 신입이 가입했어요', new.name||'님이 가입 승인되었어요. 추천해 주셔서 고마워요!', '#/');
@@ -325,7 +329,7 @@ begin
  return new;
 end $$;
 drop trigger if exists ref_notify on members;
-create trigger ref_notify after insert or update of approved on members for each row execute function _ref_notify();
+create trigger ref_notify after insert or update of approved, role on members for each row execute function _ref_notify();
 
 create or replace function refs(p_token text, p_action text, p_d jsonb default '{}')
 returns jsonb language plpgsql security definer set search_path=public, extensions as $$
@@ -342,7 +346,7 @@ begin
  end if;
  return jsonb_build_object('list', coalesce((select jsonb_agg(jsonb_build_object('id',m.id,'name',m.name,'ref',r.name,'approved',m.approved,
    'joined', coalesce(m.joined_on, (m.created_at at time zone 'Asia/Shanghai')::date),'paid',m.ref_paid_at,'left',m.left_at is not null) order by m.id desc)
-  from members m join members r on r.id=m.referrer_id),'[]'::jsonb), 'can', me.role in ('회장','총무') or coalesce(me.dev,false));
+  from members m join members r on r.id=m.referrer_id where not m.approved or m.role <> '게스트' or m.ref_paid_at is not null),'[]'::jsonb), 'can', me.role in ('회장','총무') or coalesce(me.dev,false));
 end $$;
 grant execute on function refs(text,text,jsonb) to anon, authenticated;
 -- 평일 운동(회원 모집): 회원 누구나 등록 · 갈게요/못 가요 · 모집 인원 · 시작 2시간 전 참여자 알림
@@ -387,7 +391,6 @@ begin
  end if;
 
  if p_action = 'save' then
-  if me.role = '게스트' then return _err('게스트는 이용할 수 없습니다'); end if;
   t := nullif(p_d->>'starts_at','')::timestamptz;
   if coalesce(trim(p_d->>'title'),'') = '' or t is null then return _err('제목과 날짜·시간을 넣어 주세요'); end if;
   if t < now() - interval '1 hour' then return _err('지난 시간으로는 만들 수 없어요'); end if;
@@ -682,4 +685,137 @@ end $$;
 drop trigger if exists noti_skip on notis;
 create trigger noti_skip before insert on notis for each row execute function _noti_skip();
 
+
+-- ===== 회원 관리 권한 분리 + 장기 게스트 (12/22) =====
+-- 회장: 전부 · 부회장: 회장 계정 빼고 관리 + 가입 승인 · 총무: 회원↔게스트 전환, 비밀번호 초기화, 등번호·사이즈 (승인 없음)
+
+-- 게스트 전환 정리: 회비 멈춤 · 지급품/추천 보상 알림 지우기 · 다시 회원이 되면 회비 재개
+create or replace function _guest_switch() returns trigger language plpgsql security definer set search_path=public as $$
+declare jm text; cm text; fresh boolean;
+begin
+ cm := to_char(now() at time zone 'Asia/Shanghai','YYYY-MM');
+ jm := to_char(new.created_at at time zone 'Asia/Shanghai','YYYY-MM');
+ if new.role = '게스트' and (tg_op = 'INSERT' or old.role is distinct from '게스트') then
+  -- 가입한 달이거나 회비를 한 번도 안 냈으면 처음부터 게스트로 봄 (실수로 회원 가입한 경우), 아니면 다음 달부터
+  fresh := jm >= cm or not exists(select 1 from dues d where d.member_id = new.id and d.status in ('납부','연납'));
+  if not exists(select 1 from dues_pause z where z.member_id = new.id and z.guest and z.to_ym = '9999-12') then
+   insert into dues_pause(member_id, from_ym, to_ym, reason, by_name, guest)
+   values(new.id, case when fresh then jm else to_char((now() at time zone 'Asia/Shanghai') + interval '1 month','YYYY-MM') end, '9999-12', '게스트', '', true);
+  elsif fresh then
+   update dues_pause set from_ym = least(from_ym, jm) where member_id = new.id and guest and to_ym = '9999-12';
+  end if;
+  delete from notis where title = '신입 회원 지급품 준비' and body like new.name || '님 가입 · %';
+  if new.ref_paid_at is null then
+   delete from notis where title = '추천 보상 확인' and body like '%추천으로 ' || new.name || '님 가입%';
+  end if;
+ elsif tg_op = 'UPDATE' and old.role = '게스트' and new.role <> '게스트' then
+  update dues_pause set to_ym = to_char((now() at time zone 'Asia/Shanghai') - interval '1 month','YYYY-MM') where member_id = new.id and guest and to_ym = '9999-12';  -- 정식 회원이 된 달부터 회비
+  delete from dues_pause where member_id = new.id and guest and from_ym > to_ym;
+ end if;
+ return null;
+end $$;
+drop trigger if exists guest_switch on members;
+create trigger guest_switch after insert or update of role on members for each row execute function _guest_switch();
+
+create or replace function mem(p_token text, p_action text, p_d jsonb default '{}') returns jsonb
+language plpgsql security definer set search_path=public, extensions as $$
+declare me members; t members; boss boolean; vice boolean; sec boolean; nr text; xid bigint;
+begin
+ select x.* into me from sessions s join members x on x.id = s.member_id
+  where s.token::text = p_token and x.approved and s.created_at > now() - interval '180 days';
+ if me.id is null then return jsonb_build_object('err','다시 로그인해 주세요','auth',true); end if;
+ p_d := coalesce(p_d,'{}');
+
+ -- 건의(요청사항): 게스트 포함 누구나
+ if p_action = 'req' then
+  if coalesce(trim(p_d->>'title'),'') = '' then return _err('제목을 입력하세요'); end if;
+  insert into reqs(by_id,by_name,title,body) values(me.id, me.name, left(trim(p_d->>'title'),200), left(coalesce(p_d->>'body',''),5000)) returning id into xid;
+  perform _notify(_ids(array['회장','부회장','총무','감독','코치']), '회원 요청사항', me.name||': '||trim(p_d->>'title'), '#/req/'||xid);
+  return jsonb_build_object('id', xid);
+ end if;
+
+ boss := me.role = '회장' or coalesce(me.dev,false);
+ vice := me.role = '부회장';
+ sec := me.role = '총무';
+ if not (boss or vice or sec) then return _err('회장·부회장·총무만 회원 관리를 할 수 있습니다'); end if;
+
+ if p_action = 'list' then
+  return jsonb_build_object('perm', jsonb_build_object('boss', boss, 'vice', vice, 'sec', sec, 'dev', coalesce(me.dev,false)),
+   'users', coalesce((select jsonb_agg(t2) from (
+    select id,name,role,position,approved,coalesce(video_admin,false) video_admin,photo,coalesce(dev,false) dev,birth,left_at,back_no,size,size_bot
+    from members order by approved, id) t2),'[]'::jsonb));
+ end if;
+
+ xid := (p_d->>'id')::bigint;
+ select * into t from members where id = xid;
+ if t.id is null then return _err('없는 회원입니다'); end if;
+ if t.dev and not coalesce(me.dev,false) then return _err('개발자(최고 관리자) 계정은 바꿀 수 없습니다'); end if;
+ if t.id = me.id then return _err('본인 계정은 여기서 바꿀 수 없습니다'); end if;
+ -- 부회장은 회장 계정을, 총무는 회장·부회장 계정을 건드릴 수 없음
+ if not boss and (t.role = '회장' or (sec and t.role = '부회장')) then return _err(t.role||' 계정은 회장만 바꿀 수 있습니다'); end if;
+
+ if p_action = 'approve' then
+  if not (boss or vice) then return _err('가입 승인은 회장·부회장만 할 수 있습니다'); end if;
+  if t.approved then return _err('이미 승인된 회원입니다'); end if;
+  if coalesce((p_d->>'guest')::boolean,false) and t.role <> '게스트' then
+   update members set role = '게스트' where id = t.id;
+  end if;
+  update members set approved = true where id = t.id;
+  perform _notify(array[t.id], '가입 승인', '축구회 가입이 승인되었습니다', '#/');
+  return jsonb_build_object('ok',true);
+
+ elsif p_action = 'reject' then
+  if not (boss or vice) then return _err('가입 거절은 회장·부회장만 할 수 있습니다'); end if;
+  if t.approved then return _err('가입 신청 중인 사람만 거절할 수 있습니다'); end if;
+  delete from members where id = t.id;
+  return jsonb_build_object('ok',true);
+
+ elsif p_action = 'pending_guest' then
+  -- 승인 전에 게스트/회원 바꾸기 (승인은 회장·부회장, 바꾸기는 총무도)
+  if t.approved then return _err('이미 승인된 회원입니다'); end if;
+  update members set role = case when coalesce((p_d->>'guest')::boolean,true) then '게스트' else '회원' end where id = t.id;
+  return jsonb_build_object('ok',true);
+
+ elsif p_action = 'role' then
+  nr := p_d->>'role';
+  if nr not in ('부회장','총무','감독','코치','회원','게스트') then return _err('회장은 회장 인계로만 바꿀 수 있습니다'); end if;
+  if nr = t.role then return jsonb_build_object('ok',true); end if;
+  if not boss and (nr = '부회장' or t.role = '부회장') then return _err('부회장 지정은 회장만 할 수 있습니다'); end if;
+  if sec and not (nr in ('회원','게스트') and t.role in ('회원','게스트')) then return _err('총무는 회원↔게스트 전환만 할 수 있습니다'); end if;
+  update members set role = nr where id = t.id;
+  perform _notify(array[t.id], '역할 변경', nr||'(으)로 지정되었습니다', '#/me');
+  return jsonb_build_object('ok',true);
+
+ elsif p_action = 'pw' then
+  if length(coalesce(p_d->>'pw','')) < 4 then return _err('비밀번호는 4자 이상'); end if;
+  update members set pw = crypt(p_d->>'pw', gen_salt('bf')), pw_reset = true where id = t.id;
+  delete from sessions where member_id = t.id;
+  return jsonb_build_object('ok',true);
+
+ elsif p_action = 'size' then
+  if nullif(p_d->>'back_no','') is not null and p_d->>'back_no' !~ '^\d{1,3}$' then return _err('등번호는 숫자 3자리까지'); end if;
+  if nullif(p_d->>'size','') is not null and not _size_ok(p_d->>'size') or nullif(p_d->>'size_bot','') is not null and not _size_ok(p_d->>'size_bot') then return _err('사이즈를 다시 고르세요'); end if;
+  update members set back_no = nullif(p_d->>'back_no',''), size = nullif(p_d->>'size',''), size_bot = coalesce(nullif(p_d->>'size_bot',''), nullif(p_d->>'size','')) where id = t.id;
+  return jsonb_build_object('ok',true);
+
+ elsif p_action in ('position','video') then
+  if not boss then return _err('회장만 바꿀 수 있습니다'); end if;
+  if p_action = 'position' then update members set position = left(coalesce(p_d->>'position',''),20) where id = t.id;
+  else
+   update members set video_admin = coalesce((p_d->>'on')::boolean,false) where id = t.id;
+   if coalesce((p_d->>'on')::boolean,false) then perform _notify(array[t.id], '영상 관리 권한', '경기 영상 가져오기·정리 권한이 생겼습니다', '#/videos'); end if;
+  end if;
+  return jsonb_build_object('ok',true);
+
+ elsif p_action in ('leave','restore') then
+  if not (boss or vice) then return _err('탈퇴 처리는 회장·부회장만 할 수 있습니다'); end if;
+  if p_action = 'leave' then
+   update members set left_at = current_date, role = case when role in ('부회장','총무','감독','코치') then '회원' else role end, video_admin = false where id = t.id;
+   delete from sessions where member_id = t.id;
+  else update members set left_at = null where id = t.id; end if;
+  return jsonb_build_object('ok',true);
+ end if;
+ return _err('알 수 없는 요청');
+end $$;
+grant execute on function mem(text,text,jsonb) to anon, authenticated;
 select '3/3 설치 완료' as result;

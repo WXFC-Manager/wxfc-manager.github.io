@@ -259,7 +259,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WKFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612221413';
+const APPVER = '202612221428';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -1698,9 +1698,10 @@ function npCard(n, P){
     ${P.options.map(opt).join('')}
     ${live ? `<button class="btn" id="npv" style="margin-top:6px">${voted ? '투표 바꾸기' : '투표하기'}</button>${voted ? '<div class="hint" style="text-align:center">마감 전까지 바꿀 수 있어요</div>' : ''}`
       : P.open && !P.can_vote ? '<div class="hint" style="text-align:center">투표는 정식 회원만 할 수 있어요. 결과는 볼 수 있어요.</div>' : ''}
+    ${P.edit && P.open ? '<button class="btn b-ghost" id="npwx" style="margin-top:8px">💬 위챗에 보낼 투표 안내 복사</button>' : ''}
     <div class="row" style="justify-content:center;gap:18px;margin-top:8px">${P.names ? '<a class="link" id="npwho" style="cursor:pointer">누가 골랐나 보기 ▾</a>' : ''}
       ${P.missing && P.missing.length ? `<a class="link" id="npmiss" style="cursor:pointer;color:#636E7B">안 한 사람 ${P.missing.length}명</a>` : ''}
-      ${P.edit ? `<a class="link" id="npcp" style="cursor:pointer;color:#636E7B">결과 복사</a>${P.open ? '<a class="link" id="npcl" style="cursor:pointer;color:#C8102E">지금 마감</a>' : ''}` : ''}</div></div>`;
+      ${P.edit ? `<a class="link" id="npcp" style="cursor:pointer;color:#636E7B">결과 복사 (위챗용)</a>${P.open ? '<a class="link" id="npcl" style="cursor:pointer;color:#C8102E">지금 마감</a>' : ''}` : ''}</div></div>`;
 }
 function npBind(n, P, id){
   const live = P.open && P.can_vote;
@@ -1716,6 +1717,9 @@ function npBind(n, P, id){
   if($('#npmiss')) $('#npmiss').onclick = () => ask(`아직 안 한 사람 ${P.missing.length}명`, { msg: P.missing.join(', '), one: 1 });
   if($('#npcl')) $('#npcl').onclick = async () => { if(!await ask('투표를 지금 마감할까요?', { msg:'마감하면 더 이상 투표할 수 없어요.', ok:'마감' })) return;
     await rpc('npoll', { p_token: TOKEN, p_action: 'close', p_d: { id: n.id } }); toast('마감했어요'); noticePage(id) };
+  if($('#npwx')) $('#npwx').onclick = () => copyText(`🗳 [WKFC 투표] ${n.title}\n` + (n.body && n.body.trim() != n.title.trim() ? n.body.trim() + '\n' : '') + '\n'
+    + P.options.map((o, i) => `${i + 1}. ${o}`).join('\n') + `\n\n${P.multi ? '여러 개 선택 가능' : '하나만 선택'}${P.anon ? ' · 익명' : ''}${P.deadline ? '\n⏰ 마감: ' + mdhm(P.deadline) : ''}`
+    + `\n👉 투표하기: https://wxfc-manager.github.io/#/notice/${n.id}`);
   if($('#npcp')) $('#npcp').onclick = () => { const tot = P.voters;
     copyText(`[WKFC 투표${P.open ? ' 중간' : ''} 결과] ${n.title}\n` + P.options.map((o, i) => `${i + 1}. ${o} — ${P.counts[i]}표${P.names && P.names[i].length ? ' (' + P.names[i].join(', ') + ')' : ''}`).join('\n') + `\n참여 ${tot}/${P.eligible}명`) };
 }

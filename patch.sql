@@ -1,4 +1,4 @@
--- 패치 (12/22): 공지 투표 + 회원 관리 권한(회장·부회장·총무) + 장기 게스트 가입·전환 + 회비 정상 운영(총무만 면제) + 결제안 본인 결재 자동 승인
+-- 패치 (12/27): 로그인 기기 3개 + 공지 투표 + 회원 관리 권한(회장·부회장·총무) + 장기 게스트 가입·전환 + 회비 정상 운영(총무만 면제) + 결제안 본인 결재 자동 승인
 -- (12/15 이전 패치는 이미 적용됨)
 set search_path=public, extensions;
 -- ===== 회비 정상 운영 (12/15): 총무만 면제, 나머지 회원 모두 회비 대상, 12월부터 회비 관리 시작 =====
@@ -638,4 +638,44 @@ do $cron4$ begin
  perform cron.schedule('wkfc-npoll', '*/10 * * * *', 'select public._npoll_tick()');
 exception when others then raise notice '투표 마감 알림 예약 실패: %', sqlerrm;
 end $cron4$;
+
+-- ===== 로그인 유지 (12/27): 사이트 로그인은 기기 3개까지 · 비밀번호를 바꾸면 다른 기기 로그인 모두 해제 =====
+create or replace function login(p_name text, p_pw text, p_kind text default 'web') returns jsonb
+language plpgsql security definer set search_path=public, extensions as $$
+declare m members; t uuid; k text := case when p_kind = 'app' then 'app' else 'web' end; lim int := case when p_kind = 'app' then 1 else 3 end; n int;
+begin
+ select * into m from members where name = trim(coalesce(p_name,''));
+ if m.id is null then return _err('이름 또는 비밀번호가 틀립니다'); end if;
+ -- 로그인 보호: 5번 틀리면 10분 잠금
+ if m.lock_until is not null and m.lock_until > now() then
+ return _err('비밀번호를 5번 틀려 잠겼습니다. '||ceil(extract(epoch from m.lock_until - now())/60)::int||'분 뒤에 다시 시도하세요');
+ end if;
+ if m.pw <> crypt(coalesce(p_pw,''), m.pw) then
+ update members set fail_count = case when coalesce(fail_count,0) + 1 >= 5 then 0 else coalesce(fail_count,0) + 1 end,
+ lock_until = case when coalesce(fail_count,0) + 1 >= 5 then now() + interval '10 minutes' else lock_until end where id = m.id;
+ if coalesce(m.fail_count,0) + 1 >= 5 then return _err('비밀번호를 5번 틀려 10분간 잠겼습니다'); end if;
+ return _err('이름 또는 비밀번호가 틀립니다 ('||(coalesce(m.fail_count,0)+1)||'/5)');
+ end if;
+ update members set fail_count = 0, lock_until = null where id = m.id;
+ if m.left_at is not null then return _err('탈퇴 처리된 회원입니다. 회장에게 문의하세요'); end if;
+ if not m.approved then return _err('회장 승인 대기 중입니다'); end if;
+ -- 사이트(위챗·크롬 등)는 기기 3개, 알림 앱은 1개까지: 넘으면 가장 오래된 로그인 해제
+ delete from sessions where member_id = m.id and created_at < now() - interval '180 days';
+ select count(*) into n from sessions where member_id = m.id and coalesce(kind,'web') = k;
+ if n >= lim then
+  delete from sessions where token in (select token from sessions where member_id = m.id and coalesce(kind,'web') = k order by created_at limit n - lim + 1);
+  perform _notify(array[m.id], '새 기기에서 로그인됨', case when k='app' then '다른 휴대폰의 알림 앱에서 로그인해 이전 기기는 자동 로그아웃되었습니다' else '네 번째 브라우저에서 로그인해 가장 오래된 기기는 자동 로그아웃되었습니다 (사이트는 3개까지)' end || '. 본인이 아니라면 바로 비밀번호를 바꾸세요', '#/me');
+ end if;
+ insert into sessions(member_id, kind) values(m.id, k) returning token into t;
+ return jsonb_build_object('token',t);
+end $$;
+
+-- 비밀번호가 바뀌면 그 회원의 모든 로그인 해제 (바꾼 기기는 새 비밀번호로 바로 다시 로그인)
+create or replace function _pw_logout() returns trigger language plpgsql security definer set search_path=public as $$
+begin
+ if new.pw is distinct from old.pw then delete from sessions where member_id = new.id; end if;
+ return null;
+end $$;
+drop trigger if exists pw_logout on members;
+create trigger pw_logout after update of pw on members for each row execute function _pw_logout();
 select '설치 완료' as result;

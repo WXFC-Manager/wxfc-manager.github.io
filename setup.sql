@@ -422,7 +422,7 @@ alter table sessions add column if not exists kind text default 'web';
 drop function if exists login(text, text);
 create or replace function login(p_name text, p_pw text, p_kind text default 'web') returns jsonb
 language plpgsql security definer set search_path=public, extensions as $$
-declare m members; t uuid; k text := case when p_kind = 'app' then 'app' else 'web' end;
+declare m members; t uuid; k text := case when p_kind = 'app' then 'app' else 'web' end; lim int := case when p_kind = 'app' then 1 else 3 end; n int;
 begin
  select * into m from members where name = trim(coalesce(p_name,''));
  if m.id is null then return _err('이름 또는 비밀번호가 틀립니다'); end if;
@@ -439,14 +439,25 @@ begin
  update members set fail_count = 0, lock_until = null where id = m.id;
  if m.left_at is not null then return _err('탈퇴 처리된 회원입니다. 회장에게 문의하세요'); end if;
  if not m.approved then return _err('회장 승인 대기 중입니다'); end if;
- -- 중복 로그인 방지: 같은 종류(앱/사이트)의 다른 기기 로그인은 자동 해제
- if exists(select 1 from sessions where member_id = m.id and coalesce(kind,'web') = k) then
- delete from sessions where member_id = m.id and coalesce(kind,'web') = k;
- perform _notify(array[m.id], '새 기기에서 로그인됨', case when k='app' then '다른 휴대폰의 알림 앱' else '다른 브라우저(사이트)' end || '에서 로그인해 이전 기기는 자동 로그아웃되었습니다. 본인이 아니라면 바로 비밀번호를 바꾸세요', '#/me');
+ -- 사이트(위챗·크롬 등)는 기기 3개, 알림 앱은 1개까지: 넘으면 가장 오래된 로그인 해제
+ delete from sessions where member_id = m.id and created_at < now() - interval '180 days';
+ select count(*) into n from sessions where member_id = m.id and coalesce(kind,'web') = k;
+ if n >= lim then
+  delete from sessions where token in (select token from sessions where member_id = m.id and coalesce(kind,'web') = k order by created_at limit n - lim + 1);
+  perform _notify(array[m.id], '새 기기에서 로그인됨', case when k='app' then '다른 휴대폰의 알림 앱에서 로그인해 이전 기기는 자동 로그아웃되었습니다' else '네 번째 브라우저에서 로그인해 가장 오래된 기기는 자동 로그아웃되었습니다 (사이트는 3개까지)' end || '. 본인이 아니라면 바로 비밀번호를 바꾸세요', '#/me');
  end if;
  insert into sessions(member_id, kind) values(m.id, k) returning token into t;
  return jsonb_build_object('token',t);
 end $$;
+
+-- 비밀번호가 바뀌면 그 회원의 모든 로그인 해제 (바꾼 기기는 새 비밀번호로 바로 다시 로그인)
+create or replace function _pw_logout() returns trigger language plpgsql security definer set search_path=public as $$
+begin
+ if new.pw is distinct from old.pw then delete from sessions where member_id = new.id; end if;
+ return null;
+end $$;
+drop trigger if exists pw_logout on members;
+create trigger pw_logout after update of pw on members for each row execute function _pw_logout();
 
 -- 프로필 사진 주소는 우리 저장소 주소만 허용
 create or replace function _photo_ok(u text) returns boolean language sql immutable as $$

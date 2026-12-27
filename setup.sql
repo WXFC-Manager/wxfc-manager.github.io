@@ -862,4 +862,4 @@ begin
  'list', coalesce((select jsonb_agg(jsonb_build_object('id',id,'name',name,'since',leaving_at) order by leaving_at, name) from members where leaving_at is not null and left_at is null and approved),'[]'::jsonb));
 end $$;
 grant execute on function leaving(text) to anon, authenticated;
-select '1/3 설치 완료 — 이어서 setup2.sql 실행' as result;
+select '1/4 설치 완료 — 이어서 setup2.sql 실행' as result;

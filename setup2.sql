@@ -1000,4 +1000,4 @@ update storage.buckets set file_size_limit = 20971520, allowed_mime_types = arra
  'application/haansofthwp','application/x-hwp','application/octet-stream'] where id = 'files';
 
 select _vlink();  -- 이미 있는 영상도 새 기준으로 연결
-select '2/3 설치 완료 — 이어서 setup3.sql 실행' as result;
+select '2/4 설치 완료 — 이어서 setup3.sql 실행' as result;

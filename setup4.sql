@@ -1,0 +1,260 @@
+-- 4/4: 회원 관리 권한 · 장기 게스트 · 공지 투표 · 결제 라인 (setup3.sql 다음에 실행)
+-- ===== 회원 관리 권한 분리 + 장기 게스트 (12/22) =====
+-- 회장: 전부 · 부회장: 회장 계정 빼고 관리 + 가입 승인 · 총무: 회원↔게스트 전환, 비밀번호 초기화, 등번호·사이즈 (승인 없음)
+
+-- 게스트 전환 정리: 회비 멈춤 · 지급품/추천 보상 알림 지우기 · 다시 회원이 되면 회비 재개
+create or replace function _guest_switch() returns trigger language plpgsql security definer set search_path=public as $$
+declare jm text; cm text; fresh boolean;
+begin
+ cm := to_char(now() at time zone 'Asia/Shanghai','YYYY-MM');
+ jm := to_char(new.created_at at time zone 'Asia/Shanghai','YYYY-MM');
+ if new.role = '게스트' and (tg_op = 'INSERT' or old.role is distinct from '게스트') then
+  -- 가입한 달이거나 회비를 한 번도 안 냈으면 처음부터 게스트로 봄 (실수로 회원 가입한 경우), 아니면 다음 달부터
+  fresh := jm >= cm or not exists(select 1 from dues d where d.member_id = new.id and d.status in ('납부','연납'));
+  if not exists(select 1 from dues_pause z where z.member_id = new.id and z.guest and z.to_ym = '9999-12') then
+   insert into dues_pause(member_id, from_ym, to_ym, reason, by_name, guest)
+   values(new.id, case when fresh then jm else to_char((now() at time zone 'Asia/Shanghai') + interval '1 month','YYYY-MM') end, '9999-12', '게스트', '', true);
+  elsif fresh then
+   update dues_pause set from_ym = least(from_ym, jm) where member_id = new.id and guest and to_ym = '9999-12';
+  end if;
+  delete from notis where title = '신입 회원 지급품 준비' and body like new.name || '님 가입 · %';
+  if new.ref_paid_at is null then
+   delete from notis where title = '추천 보상 확인' and body like '%추천으로 ' || new.name || '님 가입%';
+  end if;
+ elsif tg_op = 'UPDATE' and old.role = '게스트' and new.role <> '게스트' then
+  update dues_pause set to_ym = to_char((now() at time zone 'Asia/Shanghai') - interval '1 month','YYYY-MM') where member_id = new.id and guest and to_ym = '9999-12';  -- 정식 회원이 된 달부터 회비
+  delete from dues_pause where member_id = new.id and guest and from_ym > to_ym;
+ end if;
+ return null;
+end $$;
+drop trigger if exists guest_switch on members;
+create trigger guest_switch after insert or update of role on members for each row execute function _guest_switch();
+
+create or replace function mem(p_token text, p_action text, p_d jsonb default '{}') returns jsonb
+language plpgsql security definer set search_path=public, extensions as $$
+declare me members; t members; boss boolean; vice boolean; sec boolean; nr text; xid bigint;
+begin
+ select x.* into me from sessions s join members x on x.id = s.member_id
+  where s.token::text = p_token and x.approved and s.created_at > now() - interval '180 days';
+ if me.id is null then return jsonb_build_object('err','다시 로그인해 주세요','auth',true); end if;
+ p_d := coalesce(p_d,'{}');
+
+ -- 건의(요청사항): 게스트 포함 누구나
+ if p_action = 'req' then
+  if coalesce(trim(p_d->>'title'),'') = '' then return _err('제목을 입력하세요'); end if;
+  insert into reqs(by_id,by_name,title,body) values(me.id, me.name, left(trim(p_d->>'title'),200), left(coalesce(p_d->>'body',''),5000)) returning id into xid;
+  perform _notify(_ids(array['회장','부회장','총무','감독','코치']), '회원 요청사항', me.name||': '||trim(p_d->>'title'), '#/req/'||xid);
+  return jsonb_build_object('id', xid);
+ end if;
+
+ boss := me.role = '회장' or coalesce(me.dev,false);
+ vice := me.role = '부회장';
+ sec := me.role = '총무';
+ if not (boss or vice or sec) then return _err('회장·부회장·총무만 회원 관리를 할 수 있습니다'); end if;
+
+ if p_action = 'list' then
+  return jsonb_build_object('perm', jsonb_build_object('boss', boss, 'vice', vice, 'sec', sec, 'dev', coalesce(me.dev,false)),
+   'users', coalesce((select jsonb_agg(t2) from (
+    select id,name,role,position,approved,coalesce(video_admin,false) video_admin,photo,coalesce(dev,false) dev,birth,left_at,back_no,size,size_bot
+    from members order by approved, id) t2),'[]'::jsonb));
+ end if;
+
+ xid := (p_d->>'id')::bigint;
+ select * into t from members where id = xid;
+ if t.id is null then return _err('없는 회원입니다'); end if;
+ if t.dev and not coalesce(me.dev,false) then return _err('개발자(최고 관리자) 계정은 바꿀 수 없습니다'); end if;
+ if t.id = me.id then return _err('본인 계정은 여기서 바꿀 수 없습니다'); end if;
+ -- 부회장은 회장 계정을, 총무는 회장·부회장 계정을 건드릴 수 없음
+ if not boss and (t.role = '회장' or (sec and t.role = '부회장')) then return _err(t.role||' 계정은 회장만 바꿀 수 있습니다'); end if;
+
+ if p_action = 'approve' then
+  if not (boss or vice) then return _err('가입 승인은 회장·부회장만 할 수 있습니다'); end if;
+  if t.approved then return _err('이미 승인된 회원입니다'); end if;
+  if coalesce((p_d->>'guest')::boolean,false) and t.role <> '게스트' then
+   update members set role = '게스트' where id = t.id;
+  end if;
+  update members set approved = true where id = t.id;
+  perform _notify(array[t.id], '가입 승인', '축구회 가입이 승인되었습니다', '#/');
+  return jsonb_build_object('ok',true);
+
+ elsif p_action = 'reject' then
+  if not (boss or vice) then return _err('가입 거절은 회장·부회장만 할 수 있습니다'); end if;
+  if t.approved then return _err('가입 신청 중인 사람만 거절할 수 있습니다'); end if;
+  delete from members where id = t.id;
+  return jsonb_build_object('ok',true);
+
+ elsif p_action = 'pending_guest' then
+  -- 승인 전에 게스트/회원 바꾸기 (승인은 회장·부회장, 바꾸기는 총무도)
+  if t.approved then return _err('이미 승인된 회원입니다'); end if;
+  update members set role = case when coalesce((p_d->>'guest')::boolean,true) then '게스트' else '회원' end where id = t.id;
+  return jsonb_build_object('ok',true);
+
+ elsif p_action = 'role' then
+  nr := p_d->>'role';
+  if nr not in ('부회장','총무','감독','코치','회원','게스트') then return _err('회장은 회장 인계로만 바꿀 수 있습니다'); end if;
+  if nr = t.role then return jsonb_build_object('ok',true); end if;
+  if not boss and (nr = '부회장' or t.role = '부회장') then return _err('부회장 지정은 회장만 할 수 있습니다'); end if;
+  if sec and not (nr in ('회원','게스트') and t.role in ('회원','게스트')) then return _err('총무는 회원↔게스트 전환만 할 수 있습니다'); end if;
+  update members set role = nr where id = t.id;
+  perform _notify(array[t.id], '역할 변경', nr||'(으)로 지정되었습니다', '#/me');
+  return jsonb_build_object('ok',true);
+
+ elsif p_action = 'pw' then
+  if length(coalesce(p_d->>'pw','')) < 4 then return _err('비밀번호는 4자 이상'); end if;
+  update members set pw = crypt(p_d->>'pw', gen_salt('bf')), pw_reset = true where id = t.id;
+  delete from sessions where member_id = t.id;
+  return jsonb_build_object('ok',true);
+
+ elsif p_action = 'size' then
+  if nullif(p_d->>'back_no','') is not null and p_d->>'back_no' !~ '^\d{1,3}$' then return _err('등번호는 숫자 3자리까지'); end if;
+  if nullif(p_d->>'size','') is not null and not _size_ok(p_d->>'size') or nullif(p_d->>'size_bot','') is not null and not _size_ok(p_d->>'size_bot') then return _err('사이즈를 다시 고르세요'); end if;
+  update members set back_no = nullif(p_d->>'back_no',''), size = nullif(p_d->>'size',''), size_bot = coalesce(nullif(p_d->>'size_bot',''), nullif(p_d->>'size','')) where id = t.id;
+  return jsonb_build_object('ok',true);
+
+ elsif p_action in ('position','video') then
+  if not boss then return _err('회장만 바꿀 수 있습니다'); end if;
+  if p_action = 'position' then update members set position = left(coalesce(p_d->>'position',''),20) where id = t.id;
+  else
+   update members set video_admin = coalesce((p_d->>'on')::boolean,false) where id = t.id;
+   if coalesce((p_d->>'on')::boolean,false) then perform _notify(array[t.id], '영상 관리 권한', '경기 영상 가져오기·정리 권한이 생겼습니다', '#/videos'); end if;
+  end if;
+  return jsonb_build_object('ok',true);
+
+ elsif p_action in ('leave','restore') then
+  if not (boss or vice) then return _err('탈퇴 처리는 회장·부회장만 할 수 있습니다'); end if;
+  if p_action = 'leave' then
+   update members set left_at = current_date, role = case when role in ('부회장','총무','감독','코치') then '회원' else role end, video_admin = false where id = t.id;
+   delete from sessions where member_id = t.id;
+  else update members set left_at = null where id = t.id; end if;
+  return jsonb_build_object('ok',true);
+ end if;
+ return _err('알 수 없는 요청');
+end $$;
+grant execute on function mem(text,text,jsonb) to anon, authenticated;
+
+-- ===== 공지 투표 (12/22): 운영진이 공지에 투표를 넣음 · 정식 회원만 투표 (게스트는 결과만) =====
+create table if not exists npolls(
+ notice_id bigint primary key references notices(id) on delete cascade,
+ options jsonb not null, multi boolean default false, anon boolean default false,
+ deadline timestamptz, closed boolean default false, reminded boolean default false,
+ by_id bigint, created_at timestamptz default now());
+create table if not exists npvotes(
+ notice_id bigint references npolls(notice_id) on delete cascade, member_id bigint references members(id) on delete cascade,
+ name text, choices int[] not null, at timestamptz default now(), primary key(notice_id, member_id));
+alter table npolls enable row level security;
+alter table npvotes enable row level security;
+
+create or replace function _np_open(p npolls) returns boolean language sql stable as $$
+ select not coalesce(p.closed,false) and (p.deadline is null or p.deadline > now()) $$;
+
+create or replace function npoll(p_token text, p_action text, p_d jsonb default '{}') returns jsonb
+language plpgsql security definer set search_path=public as $$
+declare me members; staff boolean; p npolls; n notices; xid bigint; ch int[]; k int; nopt int; elig int;
+begin
+ select x.* into me from sessions s join members x on x.id = s.member_id
+  where s.token::text = p_token and x.approved and s.created_at > now() - interval '180 days';
+ if me.id is null then return jsonb_build_object('err','다시 로그인해 주세요','auth',true); end if;
+ p_d := coalesce(p_d,'{}');
+ staff := me.role in ('회장','부회장','총무','감독','코치') or coalesce(me.dev,false);
+ elig := (select count(*) from members where approved and left_at is null and not coalesce(dev,false) and role <> '게스트');
+
+ if p_action = 'list' then
+  return jsonb_build_object('list', coalesce((select jsonb_agg(jsonb_build_object('id', q.notice_id, 'open', _np_open(q), 'deadline', q.deadline,
+   'voted', exists(select 1 from npvotes v where v.notice_id = q.notice_id and v.member_id = me.id))) from npolls q),'[]'::jsonb),
+   'can_vote', me.role <> '게스트' and not coalesce(me.dev,false));
+ end if;
+
+ if p_action = 'get' then
+  select * into p from npolls where notice_id = (p_d->>'id')::bigint;
+  if p.notice_id is null then return jsonb_build_object('poll', null); end if;
+  return jsonb_build_object('poll', jsonb_build_object(
+   'options', p.options, 'multi', p.multi, 'anon', p.anon, 'deadline', p.deadline, 'open', _np_open(p),
+   'voters', (select count(*) from npvotes where notice_id = p.notice_id), 'eligible', elig,
+   'counts', (select jsonb_agg((select count(*) from npvotes v where v.notice_id = p.notice_id and i - 1 = any(v.choices)) order by i)
+     from generate_series(1, jsonb_array_length(p.options)) i),
+   'names', case when p.anon then null else (select jsonb_agg(coalesce((select jsonb_agg(v.name order by v.at) from npvotes v where v.notice_id = p.notice_id and i - 1 = any(v.choices)),'[]'::jsonb) order by i)
+     from generate_series(1, jsonb_array_length(p.options)) i) end,
+   'missing', case when staff and not p.anon then (select jsonb_agg(m.name order by m.name) from members m where m.approved and m.left_at is null and not coalesce(m.dev,false) and m.role <> '게스트'
+     and not exists(select 1 from npvotes v where v.notice_id = p.notice_id and v.member_id = m.id)) end,
+   'mine', (select to_jsonb(choices) from npvotes where notice_id = p.notice_id and member_id = me.id),
+   'can_vote', me.role <> '게스트' and not coalesce(me.dev,false), 'edit', staff));
+ end if;
+
+ if p_action = 'vote' then
+  if me.role = '게스트' or coalesce(me.dev,false) then return _err('투표는 회원만 할 수 있어요'); end if;
+  select * into p from npolls where notice_id = (p_d->>'id')::bigint;
+  if p.notice_id is null or not _np_open(p) then return _err('마감된 투표입니다'); end if;
+  nopt := jsonb_array_length(p.options);
+  select array_agg(distinct x::int order by x::int) into ch from jsonb_array_elements_text(coalesce(p_d->'choices','[]')) x;
+  if ch is null then delete from npvotes where notice_id = p.notice_id and member_id = me.id; return jsonb_build_object('ok',true); end if;
+  if not p.multi and array_length(ch,1) > 1 then return _err('하나만 고를 수 있어요'); end if;
+  foreach k in array ch loop if k < 0 or k >= nopt then return _err('잘못된 선택'); end if; end loop;
+  insert into npvotes(notice_id, member_id, name, choices) values(p.notice_id, me.id, me.name, ch)
+   on conflict(notice_id, member_id) do update set choices = excluded.choices, name = excluded.name, at = now();
+  return jsonb_build_object('ok',true);
+ end if;
+
+ if not staff then return _err('운영진만 할 수 있습니다'); end if;
+
+ if p_action = 'save' then
+  if coalesce(trim(p_d->>'title'),'') = '' then return _err('제목을 입력하세요'); end if;
+  nopt := (select count(*) from jsonb_array_elements_text(coalesce(p_d->'options','[]')) o where trim(o) <> '');
+  xid := nullif(p_d->>'id','')::bigint;
+  if xid is null then
+   if nopt < 2 or nopt > 10 then return _err('선택지는 2~10개로 입력하세요'); end if;
+   insert into notices(title, body, pinned, until, by_name, kind)
+   values(left(trim(p_d->>'title'),100), left(coalesce(p_d->>'body',''),5000), coalesce((p_d->>'pinned')::boolean,false), nullif(p_d->>'until','')::date, me.name, 'notice')
+   returning id into xid;
+   insert into npolls(notice_id, options, multi, anon, deadline, by_id)
+   values(xid, (select jsonb_agg(left(trim(o),60)) from jsonb_array_elements_text(p_d->'options') o where trim(o) <> ''),
+    coalesce((p_d->>'multi')::boolean,false), coalesce((p_d->>'anon')::boolean,false), nullif(p_d->>'deadline','')::timestamptz, me.id);
+  else
+   select * into p from npolls where notice_id = xid;
+   if p.notice_id is null then return _err('투표가 없는 공지입니다'); end if;
+   update notices set title = left(trim(p_d->>'title'),100), body = left(coalesce(p_d->>'body',''),5000), pinned = coalesce((p_d->>'pinned')::boolean,false),
+    until = nullif(p_d->>'until','')::date, updated_at = now() where id = xid;
+   update npolls set deadline = nullif(p_d->>'deadline','')::timestamptz,
+    reminded = case when nullif(p_d->>'deadline','')::timestamptz is distinct from p.deadline then false else reminded end where notice_id = xid;
+   -- 아무도 투표하지 않았을 때만 선택지·방식 변경
+   if not exists(select 1 from npvotes where notice_id = xid) then
+    if nopt < 2 or nopt > 10 then return _err('선택지는 2~10개로 입력하세요'); end if;
+    update npolls set options = (select jsonb_agg(left(trim(o),60)) from jsonb_array_elements_text(p_d->'options') o where trim(o) <> ''),
+     multi = coalesce((p_d->>'multi')::boolean,false), anon = coalesce((p_d->>'anon')::boolean,false) where notice_id = xid;
+   end if;
+  end if;
+  if coalesce((p_d->>'notify')::boolean,false) then perform _notify(_ids(null), '🗳 투표', left(trim(p_d->>'title'),100), '#/notice/'||xid); end if;
+  return jsonb_build_object('ok',true,'id',xid);
+ end if;
+
+ if p_action = 'close' then
+  update npolls set closed = true where notice_id = (p_d->>'id')::bigint;
+  return jsonb_build_object('ok',true);
+ end if;
+ if p_action = 'del' then
+  delete from notices where id = (p_d->>'id')::bigint and exists(select 1 from npolls where notice_id = (p_d->>'id')::bigint);
+  return jsonb_build_object('ok',true);
+ end if;
+ return _err('알 수 없는 요청');
+end $$;
+grant execute on function npoll(text,text,jsonb) to anon, authenticated;
+
+-- 마감 3시간 전: 아직 안 한 회원에게 한 번 더 알림
+create or replace function _npoll_tick() returns void language plpgsql security definer set search_path=public as $$
+declare q npolls; t text;
+begin
+ for q in select * from npolls where not closed and not reminded and deadline > now() and deadline <= now() + interval '3 hours' loop
+  select title into t from notices where id = q.notice_id;
+  perform _notify(array(select m.id from members m where m.approved and m.left_at is null and not coalesce(m.dev,false) and m.role <> '게스트'
+   and not exists(select 1 from npvotes v where v.notice_id = q.notice_id and v.member_id = m.id)),
+   '🗳 투표 마감 임박', coalesce(t,'투표')||' · '||to_char(q.deadline at time zone 'Asia/Shanghai','MM/DD HH24:MI')||' 마감', '#/notice/'||q.notice_id);
+  update npolls set reminded = true where notice_id = q.notice_id;
+ end loop;
+exception when others then null;
+end $$;
+revoke all on function _npoll_tick() from public, anon, authenticated;
+do $cron4$ begin
+ create extension if not exists pg_cron with schema pg_catalog;
+ perform cron.schedule('wkfc-npoll', '*/10 * * * *', 'select public._npoll_tick()');
+exception when others then raise notice '투표 마감 알림 예약 실패: %', sqlerrm;
+end $cron4$;
+select '4/4 설치 완료' as result;

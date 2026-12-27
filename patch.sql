@@ -1,4 +1,4 @@
--- 패치 (12/27): 로그인 기기 3개 + 공지 투표 + 회원 관리 권한(회장·부회장·총무) + 장기 게스트 가입·전환 + 회비 정상 운영(총무만 면제) + 결제안 본인 결재 자동 승인
+-- 패치 (12/27): 결제 라인(부회장→총무→회장) + 로그인 기기 3개 + 공지 투표 + 회원 관리 권한(회장·부회장·총무) + 장기 게스트 가입·전환 + 회비 정상 운영(총무만 면제) + 결제안 본인 결재 자동 승인
 -- (12/15 이전 패치는 이미 적용됨)
 set search_path=public, extensions;
 -- ===== 회비 정상 운영 (12/15): 총무만 면제, 나머지 회원 모두 회비 대상, 12월부터 회비 관리 시작 =====
@@ -17,33 +17,6 @@ create or replace function _due(mid bigint, p_ym text) returns text language sql
 update members set dues_exempt = false where dues_exempt;  -- 개별 면제 해제 (총무만 면제)
 insert into config values('dues', '{"start_ym":"2026-12"}'::jsonb) on conflict(k) do update set v = config.v || jsonb_build_object('start_ym', coalesce(nullif(config.v->>'start_ym',''), '2026-12'));
 
--- ===== 결제안 간소화 (12/16): 신청자 본인 결재 단계는 자동 승인 =====
--- 회장이 올리면: 회장 자동 승인 → 부회장 결재 → 총무 지급 / 부회장이 올리면: 회장 결재 → (부회장 생략) → 총무 지급
-create or replace function _pay_self() returns trigger language plpgsql security definer set search_path=public as $$
-declare r text; nm text;
-begin
- if new.type <> '지출' or new.status <> '회장결재' then return new; end if;
- select role, name into r, nm from members where id = new.applicant_id;
- if r = '부회장' then
-  new.skip_vice := true;
- elsif r = '회장' then
-  new.history := coalesce(new.history,'[]'::jsonb) || jsonb_build_array(jsonb_build_object('who',nm,'role','회장','act','승인','comment','본인 신청 · 자동 승인','at',now()));
-  new.status := case when coalesce(new.skip_vice,false) then '지급대기' else '부회장결재' end;
- end if;
- return new;
-end $$;
-drop trigger if exists pay_self on pays;
-create trigger pay_self before insert on pays for each row execute function _pay_self();
-
-create or replace function _pay_self_noti() returns trigger language plpgsql security definer set search_path=public as $$
-begin
- if new.status = '부회장결재' then perform _notify(_ids(array['부회장']), '결제안 승인 요청', new.applicant||': '||new.title||' ¥'||new.amount, '#/pay/'||new.id);
- elsif new.status = '지급대기' then perform _notify(_ids(array['총무']), '송금 요청', new.title||' ¥'||new.amount, '#/pay/'||new.id); end if;
- return null;
-end $$;
-drop trigger if exists pay_self_noti on pays;
-create trigger pay_self_noti after insert on pays for each row execute function _pay_self_noti();
-
 -- 회장이 자동 승인된 건에 '결제안 승인 요청' 알림을 받지 않게 함
 create or replace function _noti_skip() returns trigger language plpgsql security definer set search_path=public as $$
 begin
@@ -55,14 +28,90 @@ end $$;
 drop trigger if exists noti_skip on notis;
 create trigger noti_skip before insert on notis for each row execute function _noti_skip();
 
--- 이미 올라와 있는 본인 결재 건 정리
-update pays p set skip_vice = true, status = '지급대기'
- from members m where m.id = p.applicant_id and m.role = '부회장' and p.status = '부회장결재';
-update pays p set skip_vice = true
- from members m where m.id = p.applicant_id and m.role = '부회장' and p.status = '회장결재';
-update pays p set status = case when p.skip_vice then '지급대기' else '부회장결재' end,
- history = p.history || jsonb_build_array(jsonb_build_object('who',m.name,'role','회장','act','승인','comment','본인 신청 · 자동 승인','at',now()))
- from members m where m.id = p.applicant_id and m.role = '회장' and p.status = '회장결재' and p.type = '지출';
+
+-- ===== 결제 라인 변경 (12/27): 부회장 → 총무 → 회장 결재 → 총무 송금 =====
+-- 신청자 본인 단계는 자동 승인 · 그 직책이 없으면 건너뜀 · 이미 승인한 직책은 다시 묻지 않음
+create or replace function _pay_route(p pays) returns pays language plpgsql security definer set search_path=public as $$
+declare r text; ar text;
+begin
+ select role into ar from members where id = p.applicant_id;
+ foreach r in array array['부회장','총무','회장'] loop
+  continue when exists(select 1 from jsonb_array_elements(coalesce(p.history,'[]')) h where h->>'role' = r and h->>'act' = '승인');
+  continue when not exists(select 1 from members where approved and left_at is null and not coalesce(dev,false) and role = r);
+  if ar = r then
+   p.history := coalesce(p.history,'[]'::jsonb) || jsonb_build_array(jsonb_build_object('who',p.applicant,'role',r,'act','승인','comment','본인 신청 · 자동 승인','at',now()));
+   continue;
+  end if;
+  p.status := r || '결재'; return p;
+ end loop;
+ p.status := '지급대기'; return p;
+end $$;
+
+create or replace function _pay_self() returns trigger language plpgsql security definer set search_path=public as $$
+begin
+ if new.type <> '지출' or new.status <> '회장결재' then return new; end if;
+ new.skip_vice := not exists(select 1 from members where approved and left_at is null and role = '부회장');
+ return _pay_route(new);
+end $$;
+drop trigger if exists pay_self on pays;
+create trigger pay_self before insert on pays for each row execute function _pay_self();
+
+create or replace function _pay_step_noti(p pays) returns void language plpgsql security definer set search_path=public as $$
+begin
+ if p.status in ('부회장결재','총무결재','회장결재') then
+  perform _notify(_ids(array[replace(p.status,'결재','')]), '결제안 승인 요청', p.applicant||': '||p.title||' ¥'||p.amount, '#/pay/'||p.id);
+ elsif p.status = '지급대기' then
+  perform _notify(_ids(array['총무']), '송금 요청', '부회장·총무·회장 결재 완료 · '||p.title||' ¥'||p.amount, '#/pay/'||p.id);
+ end if;
+end $$;
+create or replace function _pay_self_noti() returns trigger language plpgsql security definer set search_path=public as $$
+begin
+ if new.type = '지출' and new.status <> '회장결재' then perform _pay_step_noti(new); end if;  -- 회장결재로 시작하면 기존 알림이 감
+ return null;
+end $$;
+drop trigger if exists pay_self_noti on pays;
+create trigger pay_self_noti after insert on pays for each row execute function _pay_self_noti();
+
+-- 결재 처리 (승인·반려): 지금 단계 직책만
+create or replace function payok(p_token text, p_d jsonb default '{}') returns jsonb
+language plpgsql security definer set search_path=public as $$
+declare me members; p pays; ok boolean; need text;
+begin
+ select x.* into me from sessions s join members x on x.id = s.member_id
+  where s.token::text = p_token and x.approved and s.created_at > now() - interval '180 days';
+ if me.id is null then return jsonb_build_object('err','다시 로그인해 주세요','auth',true); end if;
+ if coalesce(p_d->>'act','') = 'todo' then
+  return jsonb_build_object('todo', coalesce((select jsonb_agg(t) from (select 'pay' kind, id, title, status from pays
+   where status = '총무결재' and me.role = '총무' order by id) t),'[]'::jsonb));
+ end if;
+ select * into p from pays where id = (p_d->>'id')::bigint for update;
+ if p.id is null then return _err('없는 항목입니다'); end if;
+ if p.status not in ('부회장결재','총무결재','회장결재') then return _err('지금은 결재할 수 있는 단계가 아닙니다'); end if;
+ need := replace(p.status,'결재','');
+ if me.role <> need then return _err(need||'이(가) 결재할 차례입니다'); end if;
+ ok := p_d->>'act' = 'approve';
+ p.history := p.history || _hist(me, case when ok then '승인' else '반려' end, p_d->>'comment');
+ if ok then p := _pay_route(p); else p.status := '반려'; p.reject_reason := coalesce(p_d->>'comment',''); end if;
+ update pays set status = p.status, history = p.history, reject_reason = case when ok then '' else p.reject_reason end where id = p.id;
+ if not ok then perform _notify(array[p.applicant_id], '결제안 반려', p.title, '#/pay/'||p.id);
+ else
+  perform _pay_step_noti(p);
+  if p.status = '지급대기' then perform _notify(array[p.applicant_id], '결제안 최종 승인', p.title, '#/pay/'||p.id); end if;
+ end if;
+ return jsonb_build_object('ok', true, 'status', p.status);
+end $$;
+grant execute on function payok(text,jsonb) to anon, authenticated;
+
+-- 진행 중인 건을 새 라인으로 옮김 (이미 승인한 직책은 그대로 인정)
+do $mig$ declare q pays; n pays; begin
+ for q in select * from pays where type = '지출' and status in ('회장결재','부회장결재') loop
+  n := _pay_route(q);
+  if n.status is distinct from q.status or n.history is distinct from q.history then
+   update pays set status = n.status, history = n.history where id = q.id;
+   if n.status is distinct from q.status then perform _pay_step_noti(n); end if;
+  end if;
+ end loop;
+end $mig$;
 
 -- ===== 장기 게스트: 지급품·추천 알림, 게스트 기능 개방, 연말 시상 후보 제외 =====
 create or replace function _newbie_kit() returns trigger

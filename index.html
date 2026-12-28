@@ -259,7 +259,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WKFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612272002';
+const APPVER = '202612280952';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -1013,6 +1013,9 @@ async function duesPage(){
       <div class="sub" style="margin-top:4px">월 회비 ${r.amount > 0 ? yen(r.amount) : '미정'}${r.year_amount > 0 ? ` · 연납 ${yen(r.year_amount)}${r.year_deadline ? ' (' + esc(r.year_deadline) + '까지)' : ''}` : ''}</div></div>
     ${r.year_amount > 0 ? card(`${y}년 연회비 완납 (${yr.length}명)`, `<div class="chips">${yr.map(x => `<span class="chip" style="background:#DFF3E3;color:#1B5E20">${esc(x.name)}</span>`).join('') || '<span class="sub">아직 없습니다</span>'}</div>
       <div class="hint" style="margin-top:8px">1년 회비를 ${r.year_deadline ? esc(r.year_deadline) + '까지 ' : ''}한 번에 내면 ${yen(r.year_amount)}입니다. 연납한 회원은 그해 모든 달이 납부로 처리됩니다.</div>`) : ''}
+    ${can && r.year_amount > 0 ? card('📢 연납 안내', `<div class="sub" style="margin:0 0 10px">연납 금액·기한으로 안내문을 만들어 공지로 올리거나 위챗 단톡방에 붙여넣을 수 있어요.</div>
+      <div class="txt" style="background:var(--soft);border-radius:12px;padding:12px;font-size:14px;white-space:pre-wrap">${esc(yearNotice(r).title + '\n\n' + yearNotice(r).body)}</div>
+      <div class="row" style="gap:8px;margin-top:10px"><button class="btn sm" style="flex:1" onclick="yearPost()">공지로 올리기</button><button class="btn b-ghost sm" style="flex:1" onclick="yearCopy()">💬 위챗 안내 복사</button></div>`) : ''}
     ${can ? card('회비 설정', `<label>월 회비 금액 (위안)</label><input id="da" type="number" inputmode="decimal" value="${r.amount || ''}" placeholder="예) 200">
       <label>연납(1년 일시납) 금액 (위안)</label><input id="dy" type="number" inputmode="decimal" value="${r.year_amount || ''}" placeholder="예) 2000">
       <label>연납 기한 (선택)</label><input id="dl" type="date" value="${esc(r.year_deadline || '')}">
@@ -1029,6 +1032,7 @@ async function duesPage(){
             : `<span class="tag ${DT[st] || 't-no'}">${lbl}</span>`}</div>` }).join('') || empty('회원이 없습니다'))}
     ${can && un.length ? `<button class="btn b-green" id="dr">미납자 ${un.length}명에게 알림 보내기</button>` : ''}
     <button class="btn" onclick="share(window._sh)">납부 현황 복사 (위챗에 공유)</button>`);
+  window._DUES = r;
   window._sh = `💰 ${y}년 ${m}월 회비 납부 현황 (${paid.length}/${need}명)` + (yr.length ? `\n🏅 연납: ${yr.map(x => x.name).join(', ')}` : '') + (un.length ? `\n미납: ${un.map(x => x.name).join(', ')}` : '\n전원 납부 완료 🎉') + (r.amount > 0 ? `\n월 회비 ${yen(r.amount)}` : '') + (r.year_amount > 0 ? ` · 연납 ${yen(r.year_amount)}${r.year_deadline ? ' (' + r.year_deadline + '까지)' : ''}` : '');
   if($('#ds')) $('#ds').onclick = async () => { await api('duesAmount', { amount:$('#da').value, year_amount:$('#dy').value, year_deadline:$('#dl').value }); toast('저장했습니다'); duesPage() };
   if($('#dr')) $('#dr').onclick = async () => { if(!await ask(`미납자 ${un.length}명에게 알림을 보낼까요?`, { ok:'보내기' })) return; await api('duesRemind', { ym:DYM }); toast('알림을 보냈습니다') };
@@ -1457,6 +1461,7 @@ async function noticesPage(mode, nid){
       $('#ngs').onchange = () => { ngSync($('#ngs')); if($('#ngs').checked && $('#nq')){ $('#nq').checked = false; $('#nqx').style.display = 'none' } } }
     if($('#nq') && !qOnly) $('#nq').onchange = () => { $('#nqx').style.display = $('#nq').checked ? '' : 'none';
       if($('#nq').checked && $('#ng')){ $('#ng').checked = false; $('#ngs').checked = false; ngSync() } };
+    if(NPRE && !n){ $('#nt').value = NPRE.title; $('#nb').value = NPRE.body; $('#np').checked = !!NPRE.pinned; if(NPRE.until) $('#nu').value = NPRE.until; NPRE = null }
     if($('#nqadd')) $('#nqadd').onclick = () => { const k = $('#nqo').querySelectorAll('.nqi').length; if(k >= 10) return toast('선택지는 10개까지');
       $('#nqo').insertAdjacentHTML('beforeend', `<input class="nqi" maxlength="60" style="background:#fff;margin-top:6px" placeholder="${tr('선택지')} ${k + 1}">`); $('#nqo').lastElementChild.focus() };
     $('#ns').onclick = async () => {
@@ -1494,9 +1499,11 @@ async function noticePage(id){
       : n.open ? `<div class="card">${n.memo_label ? `<label for="sm" style="margin-top:0">${esc(n.memo_label)}</label><input id="sm" maxlength="50">` : ''}<button class="btn" id="sg" style="margin-top:${n.memo_label ? 4 : 0}px">신청하기</button></div>`
       : '<div class="card"><div class="sub" style="text-align:center;margin:0">신청이 마감되었어요</div></div>'}
     ${sig && isStaff() ? `<a class="card" href="#/signups/${n.id}" style="display:flex;align-items:center;gap:10px"><div class="grow"><div class="sub" style="margin:0">운영진에게만 보여요</div><div style="font-weight:800;font-size:17px">신청 ${n.cnt}명 · 명단 보기</div></div>${ico('chev', 18)}</a>` : ''}
+    ${!P ? `<button class="btn b-ghost" id="ncp">💬 위챗 단톡방 공유 문구 복사</button>` : ''}
     ${can ? `<div class="row" style="justify-content:center;gap:22px;margin-top:6px"><a class="link" href="#/notices/edit/${n.id}">수정</a><a class="link" style="color:#C8102E;cursor:pointer" onclick="noticeDel(${n.id})">삭제</a></div>` : ''}`);
   if($('#sg')) $('#sg').onclick = async () => { await api('signup', { id:n.id, memo: $('#sm') ? $('#sm').value : '' }); toast('신청했어요'); noticePage(id) };
   if(P) npBind(n, P, id);
+  if($('#ncp')) $('#ncp').onclick = () => noticeCopy(n);
   if($('#sc')) $('#sc').onclick = async () => { if(!await ask('신청을 취소할까요?', { ok:'신청 취소', danger:true })) return; await api('signupCancel', { id:n.id }); toast('취소했어요'); noticePage(id) };
 }
 // ───── 유니폼 사이즈 조사 ─────
@@ -1733,6 +1740,23 @@ function npBind(n, P, id){
   if($('#npcp')) $('#npcp').onclick = () => { const tot = P.voters;
     copyText(`[WKFC 투표${P.open ? ' 중간' : ''} 결과] ${n.title}\n` + P.options.map((o, i) => `${i + 1}. ${o} — ${P.counts[i]}표${P.names && P.names[i].length ? ' (' + P.names[i].join(', ') + ')' : ''}`).join('\n') + `\n참여 ${tot}/${P.eligible}명`) };
 }
+// ───── 회비 연납 안내 ─────
+function yearNotice(r){
+  const now = new Date(), cy = now.getFullYear(), dl = r.year_deadline || '';
+  const Y = dl ? +dl.slice(0, 4) : (now.getMonth() == 11 ? cy + 1 : cy);
+  const full = r.amount > 0 ? r.amount * 12 : 0, save = full > r.year_amount ? full - r.year_amount : 0;
+  const dtx = dl ? `${+dl.slice(5, 7)}월 ${+dl.slice(8, 10)}일` : '';
+  const body = [`1년 회비를 한 번에 내면 ${yen(r.year_amount)}입니다.` + (save ? ` (월 ${yen(r.amount)} × 12개월 = ${yen(full)}보다 ${yen(save)} 저렴해요)` : ''),
+    dl ? `⏰ 연납 기한: ${Y}년 ${dtx}까지` : '',
+    `💳 납부 방법: 앱 [회비] → [회비 내기]에서 '${Y}년 연납'을 고르고 총무 QR로 송금한 뒤 캡처를 올리면 자동으로 확인돼요.`,
+    Y > cy ? `📅 ${Y}년 1월 1일부터 앱에서 낼 수 있어요.` : '',
+    `연납하면 ${Y}년 모든 달이 납부로 처리되고, ${dl ? '기한이 지나면 ' : '연납하지 않으면 '}매달 월 회비${r.amount > 0 ? '(' + yen(r.amount) + ')' : ''}로 냅니다.`].filter(Boolean).join('\n');
+  return { title: `${Y}년 회비 연납 안내`, body, until: dl };
+}
+let NPRE = null;
+function yearPost(){ const t = yearNotice(window._DUES); NPRE = { title: t.title, body: t.body, until: t.until, pinned: true }; location.hash = '#/notices/new' }
+function yearCopy(){ const t = yearNotice(window._DUES); copyText(`💰 [WKFC] ${t.title}\n\n${t.body}\n\n👉 회비 내기: https://wxfc-manager.github.io/#/dues`) }
+function noticeCopy(n){ copyText(`📢 [WKFC 공지] ${n.title}\n` + (n.body && n.body.trim() != n.title.trim() ? '\n' + n.body.trim() + '\n' : '') + `\n👉 https://wxfc-manager.github.io/#/notice/${n.id}`) }
 async function noticeDel(id){
   if(!await ask('이 공지를 삭제할까요?', { ok:'삭제', danger:true })) return;
   if(NPL[id] || document.querySelector('.npo')) await rpc('npoll', { p_token: TOKEN, p_action: 'del', p_d: { id } }); else await api('noticeDel', { id });

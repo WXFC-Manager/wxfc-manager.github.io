@@ -259,7 +259,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WKFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612281010';
+const APPVER = '202612281102';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -1257,6 +1257,19 @@ function ptBody(T, I){
       : `${d.getMonth() + 1}월 ${d.getDate()}일 이후는 연납 시 정상 회원가(${yen(I.full_price)})로 납부됩니다.`}</div>` }
   return h + '<div style="height:10px"></div>';
 }
+// 회비 QR 저장: 새 앱 → 사진첩에 바로 저장 / 예전 앱 → 휴대폰 브라우저로 열어서 꾹 눌러 저장 / 브라우저 → 내려받기
+async function qrSave(url){
+  try {
+    const r = await fetch(url), blob = await r.blob(), ext = /png/.test(blob.type) ? 'png' : 'jpg', name = `WKFC_회비QR.${ext}`;
+    if(window.WXFCApp && WXFCApp.saveImage){
+      const b64 = await new Promise(ok => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(',')[1]); fr.readAsDataURL(blob) });
+      if(WXFCApp.saveImage(name, b64)) return;
+    }
+    if(window.WXFCApp){ toast('휴대폰 브라우저에서 QR을 열어요. 꾹 눌러 저장해 주세요'); const a = document.createElement('a'); a.href = url; a.target = '_blank'; document.body.appendChild(a); a.click(); a.remove(); return }
+    if(/MicroMessenger/i.test(navigator.userAgent)) return toast('위챗에서는 QR 사진을 꾹 눌러 저장해 주세요');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); toast('QR 사진을 저장했어요');
+  } catch(e){ toast('저장하지 못했어요. QR 사진을 꾹 눌러 저장해 주세요') }
+}
 async function payBox(){
   const b = $('#paybox'); if(!b || ME.role == '게스트') return; let I; try { I = await payApi('info') } catch(_){ return }
   const q = I.qr || {}, has = q.alipay || q.wechat, mine = (I.mine || [])[0], pend = mine && mine.status == '대기';
@@ -1272,7 +1285,8 @@ async function payBox(){
       <div id="ptbody">${ptBody(first, I)}</div>
       ${tabs.length > 1 ? `<div class="seg" style="margin-bottom:8px">${tabs.map(([k, t], n) => `<button class="${n ? '' : 'on'}" data-qt="${k}">${t}</button>`).join('')}</div>` : ''}
       <div id="pqrbox"><div style="text-align:center"><img id="pqr" src="${esc(q[tabs[0][0]])}" alt="회비 받는 QR" style="width:220px;max-width:80%;border-radius:12px;border:1px solid var(--line)"></div>
-      <div class="hint" style="text-align:center;margin:6px 0 10px">QR을 길게 눌러 저장한 뒤 ${tabs.map(x => x[1]).join(' · ')} 스캔에서 사진으로 열어 주세요. 금액은 직접 입력해요.</div>
+      <button class="btn b-ghost sm" id="pqs" style="display:block;margin:8px auto 0;width:auto;padding:9px 18px">📥 QR 사진 저장</button>
+      <div class="hint" style="text-align:center;margin:6px 0 10px">QR을 저장한 뒤 ${tabs.map(x => x[1]).join(' · ')} 스캔에서 사진으로 열어 주세요. 금액은 직접 입력해요.</div>
       <div style="display:flex;gap:8px;align-items:center;background:var(--soft);border-radius:10px;padding:8px 10px"><span class="grow" style="font-size:14px" id="pmemo">송금 메모: ${esc(memo)}</span><button class="btn b-ghost sm" style="width:auto;margin:0;background:#fff" id="pmc">복사</button></div>
       </div><div id="pfilebox"><label class="btn" style="text-align:center;margin-top:12px">📷 송금 완료 캡처 올리기<input type="file" accept="image/*" id="pfile" hidden></label>
       <div class="sub" id="pstat" style="margin:6px 0 0"></div>
@@ -1287,6 +1301,7 @@ async function payBox(){
     const ok = !!T[2]; if(ok){ sel = T[2]; $('#pmemo').textContent = '송금 메모: ' + `WKFC ${sel.label} ${ME.name}` }
     ['#pqrbox', '#pfilebox'].forEach(z => { if($(z)) $(z).style.display = ok ? '' : 'none' }) });
   b.querySelectorAll('[data-qt]').forEach(x => x.onclick = () => { $('#pqr').src = q[x.dataset.qt]; b.querySelectorAll('[data-qt]').forEach(y => y.classList.toggle('on', y == x)) });
+  if($('#pqs')) $('#pqs').onclick = () => qrSave($('#pqr').src);
   if($('#pmc')) $('#pmc').onclick = () => copyText($('#pmemo').textContent.replace('송금 메모: ', ''));
   if($('#pfile')) $('#pfile').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if(!f) return; const st = $('#pstat');
     try { st.textContent = '캡처 글자를 읽는 중… (처음 한 번은 10~20초 걸려요)'; const text = await ocrText(f);

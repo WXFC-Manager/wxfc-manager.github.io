@@ -35,6 +35,7 @@ public class MainActivity extends Activity {
   private static final Pattern LINK = Pattern.compile("^#/[A-Za-z0-9/_-]{0,64}$");
   // 받을 수 있는 파일 이름: WKFC_(예전 WXFC_)로 시작, .csv 또는 .json 만
   private static final Pattern FNAME = Pattern.compile("^W[KX]FC_[\\p{L}\\p{N}._-]{1,80}\\.(csv|json|xlsx)$");
+  private static final Pattern IMGNAME = Pattern.compile("^WKFC_[\\p{L}\\p{N}._-]{1,80}\\.(png|jpg|jpeg)$");
   private WebView web;
   private ValueCallback<Uri[]> fileCb;
   private volatile String curUrl = "";
@@ -215,6 +216,27 @@ public class MainActivity extends Activity {
         if (u == null) throw new Exception("insert");
         try (OutputStream o = getContentResolver().openOutputStream(u)) { o.write(data); }
         runOnUiThread(() -> Toast.makeText(MainActivity.this, "내려받기/WKFC 폴더에 저장했습니다: " + name, Toast.LENGTH_LONG).show());
+        return true;
+      } catch (Exception e) {
+        runOnUiThread(() -> Toast.makeText(MainActivity.this, "저장하지 못했습니다", Toast.LENGTH_SHORT).show());
+        return false;
+      }
+    }
+
+    /** 회비 QR 같은 이미지를 사진첩(Pictures/WKFC)에 저장 — 支付宝·위챗 스캔에서 사진으로 열 수 있게 */
+    @JavascriptInterface public boolean saveImage(String name, String b64) {
+      if (!isOurs(Uri.parse(curUrl)) || name == null || b64 == null || !IMGNAME.matcher(name).matches() || b64.length() > 20_000_000) return false;
+      try {
+        byte[] data = android.util.Base64.decode(b64, android.util.Base64.DEFAULT);
+        String mime = name.endsWith(".png") ? "image/png" : "image/jpeg";
+        ContentValues v = new ContentValues();
+        v.put(MediaStore.Images.Media.DISPLAY_NAME, name);
+        v.put(MediaStore.Images.Media.MIME_TYPE, mime);
+        if (Build.VERSION.SDK_INT >= 29) v.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/WKFC");
+        Uri u = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+        if (u == null) throw new Exception("insert");
+        try (OutputStream o = getContentResolver().openOutputStream(u)) { o.write(data); }
+        runOnUiThread(() -> Toast.makeText(MainActivity.this, "사진첩(WKFC 앨범)에 저장했습니다", Toast.LENGTH_LONG).show());
         return true;
       } catch (Exception e) {
         runOnUiThread(() -> Toast.makeText(MainActivity.this, "저장하지 못했습니다", Toast.LENGTH_SHORT).show());

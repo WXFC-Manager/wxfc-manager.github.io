@@ -751,6 +751,8 @@ begin
    (3,'연납',yr::text,yamt, yr||'년 연납'),
    (4,'연납',(yr+1)::text,yamt, (yr+1)||'년 연납')) v(n,k,y,a,l)
   where a > 0 and (n <> 3 or mo <= 6) and (n <> 4 or mo = 12)  -- 12월엔 내년 1월 회비·연납 미리 받기
+   -- 연납은 연납 기한까지만 (기한을 비워 두면 제한 없음)
+   and (k <> '연납' or coalesce((select nullif(cf.v->>'year_deadline','')::date from config cf where cf.k = 'dues'), 'infinity'::date) >= (now() at time zone 'Asia/Shanghai')::date)
    and not exists(select 1 from dues u where u.member_id=me.id and (u.ym = v.y or (v.k='월' and u.ym = left(v.y,4)) or (v.k='연납' and u.ym like v.y||'-%' and false)) and (u.status in ('납부','면제','연납')))
    and not exists(select 1 from dues_claims z where z.member_id=me.id and (z.ym=v.y or (v.k='월' and z.ym=left(v.y,4))) and z.status in ('대기','자동확인','확인'))) q;
 

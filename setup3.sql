@@ -553,6 +553,8 @@ end $$;
 revoke all on function _dues_apply(dues_claims, text) from public, anon, authenticated;
 
 -- 연납 가격: 연납 기한(할인 기간)까지는 연납 금액, 지나면 정가 = 월 회비 × 12 − 그해 이미 낸 달
+create or replace function _year_dl() returns date language sql stable security definer set search_path=public as $$
+ select nullif(v->>'year_deadline','')::date from config where k='dues' $$;
 create or replace function _year_full() returns boolean language sql stable security definer set search_path=public as $$
  select coalesce((select nullif(v->>'year_deadline','')::date from config where k='dues') < (now() at time zone 'Asia/Shanghai')::date, false) $$;
 create or replace function _year_price(mid bigint, y text) returns numeric language sql stable security definer set search_path=public as $$
@@ -589,20 +591,21 @@ begin
  cur_ym := to_char(now() at time zone 'Asia/Shanghai','YYYY-MM');
  nxt_ym := to_char((now() at time zone 'Asia/Shanghai') + interval '1 month','YYYY-MM');
  mo := split_part(cur_ym,'-',2)::int; yr := split_part(cur_ym,'-',1)::int;
- -- 낼 수 있는 항목: 이번 달·다음 달 월 회비, 1~6월엔 올해 연납, 12월엔 내년 연납 (이미 냈거나 확인 대기 중이면 제외)
+ -- 낼 수 있는 항목: 당월 납부(이번 달) · 미리 납부(다음 달) · 연납(연납 기한을 정했을 때) (이미 냈거나 확인 대기 중이면 제외)
  select coalesce(jsonb_agg(o order by n),'[]'::jsonb) into opts from (
   select n, jsonb_build_object('kind',k,'ym',y,'amount',a,'label',l) o from (values
    (1,'월',cur_ym,amt, mo||'월 회비'),
    (2,'월',nxt_ym,amt, case when left(nxt_ym,4)<>left(cur_ym,4) then left(nxt_ym,4)||'년 ' else '' end||split_part(nxt_ym,'-',2)::int||'월 회비'),
-   (3,'연납',yr::text,_year_price(me.id, yr::text), yr||'년 연납'||case when _year_full() then ' (정가)' else '' end),
-   (4,'연납',(yr+1)::text,_year_price(me.id, (yr+1)::text), (yr+1)||'년 연납'||case when _year_full() then ' (정가)' else '' end)) v(n,k,y,a,l)
-  where a > 0 and (n <> 3 or mo <= 6) and (n <> 4 or mo = 12)  -- 12월엔 내년 1월 회비·연납 미리 받기
+   (3,'연납',yr::text,_year_price(me.id, yr::text), yr||'년 연납'||case when _year_full() then ' (정상 회원가)' else '' end),
+   (4,'연납',(yr+1)::text,_year_price(me.id, (yr+1)::text), (yr+1)||'년 연납'||case when _year_full() then ' (정상 회원가)' else '' end)) v(n,k,y,a,l)
+  -- 연납은 총무가 연납 기한을 정했을 때만, 그 기한이 속한 해의 연납 (기한까지 할인가, 지나면 정상 회원가)
+  where a > 0 and (n <> 3 or extract(year from _year_dl()) = yr) and (n <> 4 or extract(year from _year_dl()) = yr + 1)
    and not exists(select 1 from dues u where u.member_id=me.id and (u.ym = v.y or (v.k='월' and u.ym = left(v.y,4)) or (v.k='연납' and u.ym like v.y||'-%' and false)) and (u.status in ('납부','면제','연납')))
    and not exists(select 1 from dues_claims z where z.member_id=me.id and (z.ym=v.y or (v.k='월' and z.ym=left(v.y,4))) and z.status in ('대기','자동확인','확인'))) q;
 
  if p_action = 'info' then
   if me.role = '게스트' then return _err('게스트는 이용할 수 없습니다'); end if;
-  return jsonb_build_object('exempt', _due(me.id, cur_ym) = '면제대상', 'qr', cfg - 'names', 'names', case when can then cfg->'names' end, 'can', can, 'amount', amt, 'year_amount', yamt, 'ym', cur_ym, 'opts', opts,
+  return jsonb_build_object('year_deadline', _year_dl(), 'year_full', _year_full(), 'full_price', amt * 12, 'exempt', _due(me.id, cur_ym) = '면제대상', 'qr', cfg - 'names', 'names', case when can then cfg->'names' end, 'can', can, 'amount', amt, 'year_amount', yamt, 'ym', cur_ym, 'opts', opts,
    'paid', exists(select 1 from dues u where u.member_id=me.id and (u.ym=cur_ym and u.status in ('납부','면제') or u.ym=left(cur_ym,4))),
    'mine', coalesce((select jsonb_agg(jsonb_build_object('id',q.id,'ym',q.ym,'kind',q.kind,'amount',q.amount,'status',q.status,'reason',q.reason,'at',q.created_at) order by q.id desc) from (select * from dues_claims z where z.member_id=me.id order by z.id desc limit 5) q),'[]'::jsonb));
  end if;

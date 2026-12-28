@@ -259,7 +259,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WKFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612281007';
+const APPVER = '202612281010';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -1762,13 +1762,10 @@ function npBind(n, P, id){
 function yearNotice(r){
   const now = new Date(), cy = now.getFullYear(), dl = r.year_deadline || '';
   const Y = dl ? +dl.slice(0, 4) : (now.getMonth() == 11 ? cy + 1 : cy);
-  const full = r.amount > 0 ? r.amount * 12 : 0, save = full > r.year_amount ? full - r.year_amount : 0;
   const dtx = dl ? `${+dl.slice(5, 7)}월 ${+dl.slice(8, 10)}일` : '';
-  const body = [`1년 회비를 한 번에 내면 ${yen(r.year_amount)}입니다.` + (save ? ` (월 ${yen(r.amount)} × 12개월 = ${yen(full)}보다 ${yen(save)} 저렴해요)` : ''),
+  const body = [`1년 회비를 한 번에 내면 ${yen(r.year_amount)}입니다.`,
     dl ? `⏰ 연납 기한: ${Y}년 ${dtx}까지` : '',
-    `💳 납부 방법: 앱 [회비] → [회비 내기]에서 [연납] 탭을 고르고 총무 QR로 송금한 뒤 캡처를 올리면 자동으로 확인돼요.`,
-    Y > cy ? `📅 지금(12월) 내면 ${Y}년 1월~12월이 모두 납부로 처리돼요. ${cy}년 12월 회비는 따로 내야 해요.` : '',
-    `연납하면 ${Y}년 모든 달이 납부로 처리돼요.` + (dl && full ? ` 기한이 지나면 할인이 끝나서 연납은 정가 ${yen(full)}, 또는 매달 ${yen(r.amount)}씩 내요.` : '')].filter(Boolean).join('\n');
+    `💳 납부 방법: 앱 [회비] → [회비 내기]에서 [연납] 탭을 고르고 총무 QR로 송금한 뒤 캡처를 올리면 자동으로 확인돼요.`].filter(Boolean).join('\n');
   return { title: `${Y}년 회비 연납 안내`, body, until: dl };
 }
 let NPRE = null;

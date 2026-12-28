@@ -259,7 +259,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WKFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612281002';
+const APPVER = '202612281003';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -1018,7 +1018,7 @@ async function duesPage(){
       <div class="row" style="gap:8px;margin-top:10px"><button class="btn sm" style="flex:1" onclick="yearPost()">공지로 올리기</button><button class="btn b-ghost sm" style="flex:1" onclick="yearCopy()">💬 위챗 안내 복사</button></div>`) : ''}
     ${can ? card('회비 설정', `<label>월 회비 금액 (위안)</label><input id="da" type="number" inputmode="decimal" value="${r.amount || ''}" placeholder="예) 200">
       <label>연납(1년 일시납) 금액 (위안)</label><input id="dy" type="number" inputmode="decimal" value="${r.year_amount || ''}" placeholder="예) 2000">
-      <label>연납 기한 (선택 · 이 날까지만 회비 내기에 연납이 보여요)</label><input id="dl" type="date" value="${esc(r.year_deadline || '')}">
+      <label>연납 할인 기한 (선택 · 지나면 연납은 정가 = 월 회비 × 12)</label><input id="dl" type="date" value="${esc(r.year_deadline || '')}">
       <button class="btn sm" id="ds">설정 저장</button>
       <div class="hint" style="margin-top:8px">아래에서 '납부'로 바꾸면 수입(회비)으로 자동 등록되어 잔액·결산에 반영됩니다. '연납'을 고르면 연회비가 한 번 등록되고 그해 모든 달이 납부로 표시됩니다. '미납'으로 되돌리면 자동으로 빠집니다.</div>`) : ''}
     ${(r.pauses.length || r.list.some(x => x.exempt || x.status == '면제대상')) ? card('일시중단 · 면제 대상', r.list.filter(x => x.exempt || x.status == '면제대상').map(x => `<div class="it"><div class="grow">${esc(x.name)}<div class="sub">회비 면제 대상${x.role == '총무' ? ' · 총무' : ''}${x.note ? ' · ' + esc(x.note) : ''}</div></div></div>`).join('')
@@ -1750,7 +1750,7 @@ function yearNotice(r){
     dl ? `⏰ 연납 기한: ${Y}년 ${dtx}까지` : '',
     `💳 납부 방법: 앱 [회비] → [회비 내기]에서 '${Y}년 연납'을 고르고 총무 QR로 송금한 뒤 캡처를 올리면 자동으로 확인돼요.`,
     Y > cy ? `📅 지금(12월) 내면 ${Y}년 1월~12월이 모두 납부로 처리돼요. ${cy}년 12월 회비는 따로 내야 해요.` : '',
-    `연납하면 ${Y}년 모든 달이 납부로 처리되고, ${dl ? '기한이 지나면 ' : '연납하지 않으면 '}매달 월 회비${r.amount > 0 ? '(' + yen(r.amount) + ')' : ''}로 냅니다.`].filter(Boolean).join('\n');
+    `연납하면 ${Y}년 모든 달이 납부로 처리돼요.` + (dl && full ? ` 기한이 지나면 할인이 끝나서 연납은 정가 ${yen(full)}, 또는 매달 ${yen(r.amount)}씩 내요.` : '')].filter(Boolean).join('\n');
   return { title: `${Y}년 회비 연납 안내`, body, until: dl };
 }
 let NPRE = null;

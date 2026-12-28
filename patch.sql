@@ -1,4 +1,4 @@
--- 패치 (12/28): 12월 내년 연납 + 결제 라인(부회장→총무→회장) + 로그인 기기 3개 + 공지 투표 + 회원 관리 권한(회장·부회장·총무) + 장기 게스트 가입·전환 + 회비 정상 운영(총무만 면제) + 결제안 본인 결재 자동 승인
+-- 패치 (12/28): 12월 내년 1월 회비·연납 + 연납 할인 기한(지나면 정가) + 결제 라인(부회장→총무→회장) + 로그인 기기 3개 + 공지 투표 + 회원 관리 권한(회장·부회장·총무) + 장기 게스트 가입·전환 + 회비 정상 운영(총무만 면제) + 결제안 본인 결재 자동 승인
 -- (12/15 이전 패치는 이미 적용됨)
 set search_path=public, extensions;
 -- ===== 회비 정상 운영 (12/15): 총무만 면제, 나머지 회원 모두 회비 대상, 12월부터 회비 관리 시작 =====
@@ -729,6 +729,29 @@ drop trigger if exists pw_logout on members;
 create trigger pw_logout after update of pw on members for each row execute function _pw_logout();
 
 -- ===== 회비 납부 (12/28): 12월엔 내년 1월 회비·연납 미리 받기 · 총무 면제 =====
+-- 연납 가격: 연납 기한(할인 기간)까지는 연납 금액, 지나면 정가 = 월 회비 × 12 − 그해 이미 낸 달
+create or replace function _year_full() returns boolean language sql stable security definer set search_path=public as $$
+ select coalesce((select nullif(v->>'year_deadline','')::date from config where k='dues') < (now() at time zone 'Asia/Shanghai')::date, false) $$;
+create or replace function _year_price(mid bigint, y text) returns numeric language sql stable security definer set search_path=public as $$
+ select case when not _year_full() and coalesce((select (v->>'year_amount')::numeric from config where k='dues'),0) > 0
+   then (select (v->>'year_amount')::numeric from config where k='dues')
+   else greatest(coalesce((select (v->>'amount')::numeric from config where k='dues'),0) * 12
+     - coalesce((select sum(amount) from dues where member_id = mid and ym like y||'-%' and status = '납부'),0), 0) end $$;
+-- 운영진이 회비 화면에서 '연납'으로 직접 체크한 경우에도 같은 가격으로 장부 금액 맞추기
+create or replace function _dues_year_fix() returns trigger language plpgsql security definer set search_path=public as $$
+declare p numeric;
+begin
+ if new.status <> '연납' then return null; end if;
+ p := _year_price(new.member_id, new.ym);
+ if p > 0 and p is distinct from new.amount then
+  update dues set amount = p where member_id = new.member_id and ym = new.ym;
+  if new.pay_id is not null then update pays set amount = p where id = new.pay_id; end if;
+ end if;
+ return null;
+end $$;
+drop trigger if exists dues_year_fix on dues;
+create trigger dues_year_fix after insert on dues for each row execute function _dues_year_fix();
+
 create or replace function duespay(p_token text, p_action text, p_d jsonb default '{}')
 returns jsonb language plpgsql security definer set search_path=public, extensions as $$
 declare me members; can boolean; cfg jsonb; c dues_claims; amt numeric; yamt numeric; cur_ym text; nxt_ym text; opts jsonb; mo int; yr int; t timestamptz; ok_name boolean; ok_amt boolean; ok_time boolean; ok_no boolean; txt text; nm text; to_ids bigint[];
@@ -748,11 +771,9 @@ begin
   select n, jsonb_build_object('kind',k,'ym',y,'amount',a,'label',l) o from (values
    (1,'월',cur_ym,amt, mo||'월 회비'),
    (2,'월',nxt_ym,amt, case when left(nxt_ym,4)<>left(cur_ym,4) then left(nxt_ym,4)||'년 ' else '' end||split_part(nxt_ym,'-',2)::int||'월 회비'),
-   (3,'연납',yr::text,yamt, yr||'년 연납'),
-   (4,'연납',(yr+1)::text,yamt, (yr+1)||'년 연납')) v(n,k,y,a,l)
+   (3,'연납',yr::text,_year_price(me.id, yr::text), yr||'년 연납'||case when _year_full() then ' (정가)' else '' end),
+   (4,'연납',(yr+1)::text,_year_price(me.id, (yr+1)::text), (yr+1)||'년 연납'||case when _year_full() then ' (정가)' else '' end)) v(n,k,y,a,l)
   where a > 0 and (n <> 3 or mo <= 6) and (n <> 4 or mo = 12)  -- 12월엔 내년 1월 회비·연납 미리 받기
-   -- 연납은 연납 기한까지만 (기한을 비워 두면 제한 없음)
-   and (k <> '연납' or coalesce((select nullif(cf.v->>'year_deadline','')::date from config cf where cf.k = 'dues'), 'infinity'::date) >= (now() at time zone 'Asia/Shanghai')::date)
    and not exists(select 1 from dues u where u.member_id=me.id and (u.ym = v.y or (v.k='월' and u.ym = left(v.y,4)) or (v.k='연납' and u.ym like v.y||'-%' and false)) and (u.status in ('납부','면제','연납')))
    and not exists(select 1 from dues_claims z where z.member_id=me.id and (z.ym=v.y or (v.k='월' and z.ym=left(v.y,4))) and z.status in ('대기','자동확인','확인'))) q;
 
@@ -770,7 +791,7 @@ begin
   c.kind := case when p_d->>'kind' = '연납' then '연납' else '월' end;
   c.ym := coalesce(nullif(p_d->>'ym',''), cur_ym);
   if not exists(select 1 from jsonb_array_elements(opts) o where o->>'kind' = c.kind and o->>'ym' = c.ym) then return _err('지금 낼 수 없는 항목이에요 (이미 냈거나 확인 대기 중)'); end if;
-  c.amount := case when c.kind = '연납' then yamt else amt end;
+  c.amount := (select (o->>'amount')::numeric from jsonb_array_elements(opts) o where o->>'kind' = c.kind and o->>'ym' = c.ym limit 1);  -- 연납은 기한 지나면 정가
   if c.amount <= 0 then return _err('회비 금액이 아직 정해지지 않았어요. 총무에게 문의해 주세요'); end if;
   if exists(select 1 from dues_claims x where x.member_id=me.id and x.ym=c.ym and x.status in ('대기','자동확인','확인')) then return _err('이미 이 달 회비 확인 요청이 있어요'); end if;
   txt := left(coalesce(p_d->>'text',''), 3000);

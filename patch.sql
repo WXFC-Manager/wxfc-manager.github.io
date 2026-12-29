@@ -1,4 +1,4 @@
--- 패치 (12/29): 경기 후 출석 확인·노쇼 + 12월 내년 1월 회비·연납 + 회비 내기 탭(당월·미리·연납) + 결제 라인(부회장→총무→회장) + 로그인 기기 3개 + 공지 투표 + 회원 관리 권한(회장·부회장·총무) + 장기 게스트 가입·전환 + 회비 정상 운영(총무만 면제) + 결제안 본인 결재 자동 승인
+-- 패치 (12/29): 구장·상대팀 관리 + 경기 후 출석 확인·노쇼 + 12월 내년 1월 회비·연납 + 회비 내기 탭(당월·미리·연납) + 결제 라인(부회장→총무→회장) + 로그인 기기 3개 + 공지 투표 + 회원 관리 권한(회장·부회장·총무) + 장기 게스트 가입·전환 + 회비 정상 운영(총무만 면제) + 결제안 본인 결재 자동 승인
 -- (12/15 이전 패치는 이미 적용됨)
 set search_path=public, extensions;
 -- ===== 회비 정상 운영 (12/15): 총무만 면제, 나머지 회원 모두 회비 대상, 12월부터 회비 관리 시작 =====
@@ -912,5 +912,46 @@ exception when others then raise notice '출석 확인 알림 예약 실패: %',
 end $cron5$;
 -- 이미 지난 경기에는 알림을 보내지 않음 (설치 시점 기준)
 update matches set att_noti = true where starts_at < now() - interval '2 hours' and not coalesce(att_noti,false);
+
+
+-- ===== 구장 관리 (12/29): 감독·코치가 구장 이름·주소 추가·수정 · 이름을 바꾸면 경기 기록도 함께 · 사용권 기록이 있으면 삭제 막기 =====
+create or replace function venue(p_token text, p_action text, p_d jsonb default '{}') returns jsonb
+language plpgsql security definer set search_path=public as $$
+declare me members; xid bigint; nm text; ad text; old venues;
+begin
+ select m.* into me from sessions s join members m on m.id = s.member_id
+  where s.token::text = p_token and m.approved and s.created_at > now() - interval '180 days';
+ if me.id is null then return jsonb_build_object('err','다시 로그인해 주세요','auth',true); end if;
+ if not (me.role in ('감독','코치') or coalesce(me.dev,false)) then return _err('구장 관리는 감독·코치만 할 수 있어요'); end if;
+ if p_action = 'list' then
+  return jsonb_build_object('list', coalesce((select jsonb_agg(jsonb_build_object('id', v.id, 'name', v.name, 'address', v.address,
+    'games', (select count(*) from matches x where trim(x.venue) = v.name and not coalesce(x.canceled,false)),
+    'packs', exists(select 1 from venue_packs k where k.venue_id = v.id)) order by v.updated_at desc) from venues v),'[]'::jsonb));
+ end if;
+ xid := nullif(p_d->>'id','')::bigint;
+ if p_action = 'save' then
+  nm := left(trim(coalesce(p_d->>'name','')),40); ad := left(trim(coalesce(p_d->>'address','')),200);
+  if nm = '' then return _err('구장 이름을 입력하세요'); end if;
+  if exists(select 1 from venues where name = nm and id is distinct from xid) then return _err('이미 있는 구장 이름입니다'); end if;
+  if xid is null then
+   insert into venues(name, address) values(nm, ad) returning id into xid;
+  else
+   select * into old from venues where id = xid;
+   if old.id is null then return _err('없는 구장입니다'); end if;
+   update venues set name = nm, address = ad, updated_at = now() where id = xid;
+   -- 이름이 바뀌면 지난·앞으로 경기의 구장 이름도 함께 (사용권 차감이 이어지게) · 앞으로 경기는 주소도 새로
+   update matches set venue = nm where trim(venue) = old.name and old.name <> nm;
+   update matches set address = ad where trim(venue) = nm and starts_at > now() and ad <> '';
+  end if;
+  return jsonb_build_object('ok', true, 'id', xid);
+ end if;
+ if p_action = 'del' then
+  if exists(select 1 from venue_packs where venue_id = xid) then return _err('구장 사용권 기록이 있어서 지울 수 없어요. 이름만 바꿔 주세요'); end if;
+  delete from venues where id = xid;
+  return jsonb_build_object('ok', true);
+ end if;
+ return _err('알 수 없는 요청');
+end $$;
+grant execute on function venue(text,text,jsonb) to anon, authenticated;
 
 select '설치 완료' as result;

@@ -259,7 +259,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WKFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612291052';
+const APPVER = '202612291108';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -2036,12 +2036,44 @@ async function oppsPage(){
     ${L.length ? `<div class="card" style="padding:4px 16px">${L.map(o => `<a class="it" href="#/opp/${o.id}" style="color:inherit;text-decoration:none"><div class="grow"><div style="font-weight:700">${esc(o.name)}${o.has_memo ? ' <span class="ot ot-g">공략 있음</span>' : ''}</div>
       <div class="sub" style="margin:0">${o.games ? `지난 대결 ${o.games}번` : '아직 대결 전'}${o.last ? ' · ' + fdt(o.last).split(' ')[0] : ''}${o.notes ? ` · 의견 ${o.notes}개` : ''}</div></div><span class="link">›</span></a>`).join('')}</div>` : empty('아직 저장된 상대팀이 없어요')}
     ${isStaff() ? `<button class="btn b-ghost" onclick="oppAdd()">+ 상대팀 추가</button>
-      <div class="card" style="margin-top:16px"><div class="ct"><span>저장된 구장</span><span class="sub" style="margin:0">${vs.length}곳</span></div>
-      ${vs.map(v => `<div class="it"><div class="grow"><div style="font-weight:700">${esc(v.venue)}</div>${v.address ? `<div class="sub" style="margin:0">${esc(v.address)}</div>` : ''}</div>
-        <button class="btn b-ghost sm" style="width:auto;margin:0" onclick="venueDel(${v.id},${esc(JSON.stringify(v.venue))})">삭제</button></div>`).join('') || '<div class="sub">아직 없어요</div>'}
-      <div class="hint" style="margin-top:6px">경기 등록 때 쓴 구장 이름·주소가 자동으로 저장되고, 다음부터 이름만 고르면 주소가 채워져요. 운영진에게만 보여요.</div></div>` : ''}
+      ${['감독','코치'].includes(ME.role) || ME.dev ? '<a class="btn b-ghost" style="text-align:center;margin-top:8px" href="#/places">구장 · 상대팀 관리 ›</a>' : ''}` : ''}
     <a class="btn b-ghost" style="text-align:center;margin-top:16px" href="#/matches">일정으로 돌아가기</a>`);
 }
+// ───── 구장 · 상대팀 관리 (운영진) ─────
+let PLT = 'venue';
+const vnApi = (a, d = {}) => rpc('venue', { p_token: TOKEN, p_action: a, p_d: d }).then(r => { if(r && r.err){ toast(r.err); throw new Error(r.err) } return r });
+async function placesPage(){
+  if(!(['감독','코치'].includes(ME.role) || ME.dev)) return location.replace('#/me');
+  const [VL, OL] = await Promise.all([vnApi('list'), api('opps')]), V2 = VL.list || [];
+  V(`<div class="hero"><h1 class="ht" style="font-size:23px;margin:0">구장 · 상대팀 관리</h1><div class="hs" style="margin-top:4px">경기 등록 때 ▼로 고르는 목록이에요 · 감독·코치만</div></div>
+    <div class="seg" style="margin-bottom:12px"><button data-pl="venue" class="${PLT == 'venue' ? 'on' : ''}">구장 ${V2.length}</button><button data-pl="opp" class="${PLT == 'opp' ? 'on' : ''}">상대팀 ${OL.length}</button></div>
+    ${PLT == 'venue' ? `<button class="btn" onclick="venueEdit()">+ 구장 추가</button>
+      <div class="card" style="padding:4px 16px">${V2.map(v => `<div class="it"><div class="grow"><div style="font-weight:700">${esc(v.name)}${v.packs ? ' <span class="tag t-ok" style="font-size:11px">사용권</span>' : ''}</div>
+        <div class="sub" style="margin:0">${v.address ? esc(v.address) : '<span style="color:#B3261E">주소 없음</span>'}${v.games ? ` · 경기 ${v.games}번` : ''}</div></div>
+        <button class="btn b-ghost sm" style="width:auto;margin:0" onclick='venueEdit(${JSON.stringify(v).replace(/'/g, "&#39;")})'>수정</button><button class="btn b-ghost sm" style="width:auto;margin:0;color:#B3261E" onclick='venueDel2(${v.id},${JSON.stringify(v.name).replace(/'/g, "&#39;")},${!!v.packs})'>삭제</button></div>`).join('') || '<div class="sub" style="padding:12px 0">아직 없어요</div>'}</div>
+      <div class="hint" style="margin:8px 4px 0">이름을 바꾸면 지난 경기 기록과 구장 사용권도 새 이름으로 이어져요. 주소를 바꾸면 앞으로 있을 경기 주소도 바뀌어요.</div>`
+    : `<button class="btn" onclick="oppEdit()">+ 상대팀 추가</button>
+      <div class="card" style="padding:4px 16px">${OL.map(o => `<div class="it"><a class="grow" href="#/opp/${o.id}" style="color:inherit;text-decoration:none"><div style="font-weight:700">${esc(o.name)}</div>
+        <div class="sub" style="margin:0">${o.games ? `대결 ${o.games}번` : '아직 대결 전'}${o.last ? ' · ' + fdt(o.last).split(' ')[0] : ''}</div></a>
+        <button class="btn b-ghost sm" style="width:auto;margin:0" onclick='oppEdit(${JSON.stringify({ id: o.id, name: o.name, games: o.games || 0 }).replace(/'/g, "&#39;")})'>수정</button><button class="btn b-ghost sm" style="width:auto;margin:0;color:#B3261E" onclick='oppDel2(${o.id},${JSON.stringify(o.name).replace(/'/g, "&#39;")})'>삭제</button></div>`).join('') || '<div class="sub" style="padding:12px 0">아직 없어요</div>'}</div>
+      <div class="hint" style="margin:8px 4px 0">팀 이름을 바꾸면 지난 경기 기록도 새 이름으로 바뀌어요. 공략 메모는 팀 이름을 눌러 쓰세요.</div>`}`);
+  document.querySelectorAll('[data-pl]').forEach(b => b.onclick = () => { PLT = b.dataset.pl; placesPage() });
+}
+async function venueEdit(v){
+  const r = await ask(v ? '구장 수정' : '구장 추가', { inputs: [{ label: '구장 이름', ph: '예) 요동구장', value: v ? v.name : '' }, { label: '주소', ph: '예) 无锡市新吴区…', value: v ? v.address : '' }],
+    ok: '저장' });
+  if(!r) return; if(!r[0].trim()) return toast('구장 이름을 입력하세요');
+  try { await vnApi('save', { id: v ? v.id : '', name: r[0], address: r[1] }); toast('저장했어요') } catch(_){} placesPage();
+}
+async function oppEdit(o){
+  const r = await ask(o ? '상대팀 수정' : '상대팀 추가', { inputs: [{ label: '팀 이름', ph: '예) 无锡雄狮FC', value: o ? o.name : '' }], ok: '저장' });
+  if(r === null || !String(r).trim()) return;
+  await api('oppSave', { id: o ? o.id : '', name: String(r).trim() }); toast('저장했어요'); placesPage();
+}
+async function venueDel2(id, n, packs){ if(packs) return toast('구장 사용권 기록이 있어서 지울 수 없어요. 이름만 바꿔 주세요');
+  if(!await ask(`${n} 구장을 지울까요?`, { msg: '지난 경기 기록은 그대로 남아요.', ok: '삭제', danger: true })) return; try { await vnApi('del', { id }); toast('지웠어요') } catch(_){} placesPage() }
+async function oppDel2(id, n){ if(!await ask(`${n} 팀을 지울까요?`, { msg: '공략 메모와 의견도 함께 지워져요. 지난 경기 기록은 남아요.', ok: '삭제', danger: true })) return;
+  await api('oppDel', { id }); toast('지웠어요'); placesPage() }
 async function oppAdd(){ const n = await ask('상대팀 이름', { inputs:[{ ph:'예) 无锡雄狮FC' }], ok:'추가' }); if(!n || !n.trim()) return;
   const r = await api('oppSave', { name: n.trim() }); toast('추가했어요'); location.hash = '#/opp/' + r.id }
 async function venueDel(id, n){ if(!await ask(n + ' 구장을 목록에서 지울까요?', { msg:'지난 경기 기록은 그대로 남아요.', ok:'삭제', danger:true })) return; await api('venueDel', { id }); toast('지웠어요'); oppsPage() }
@@ -2493,7 +2525,7 @@ async function mePage(sec){
     const un = md ? md.months.filter(x => x.status == '미납' && (md.year < new Date().getFullYear() || x.m <= new Date().getMonth() + 1)).length : 0;
     const mine = [tile('bell', '알림', '#/me/noti', unread), md ? tile('wallet', '내 회비', '#/me/dues', un) : '', tile('car', '내 차량 · 픽업 위치', '#/me/car', ME.car ? '차 등록됨' : ''), ME.role == '게스트' ? '' : tile('shirt', '등번호 · 사이즈', 'meSize()', szText(ME) || '입력 안 함'), tile('cake', '생년월일', 'meBirth()', ME.birth ? ME.birth.replace(/-/g, '.') : '입력 안 함'), tile('lock', '비밀번호 변경', 'mePw()'),
       tile('globe', LANG === 'zh' ? '한국어' : '中文', "$('#lang').click()"), tile('book', '사용 설명서', 'manual.html?r=' + manualRole()), tile('down', '결제내역 CSV', 'meCsv()'), window.WXFCApp ? tile('phone', '알림 앱 링크 복사 (회원 공유용)', "copyText(location.origin + '/app/wxfc.apk')") : /Android/i.test(navigator.userAgent) ? tile('phone', '알림 앱 (폰 팝업 알림)', 'app/wxfc.apk') : ''].join('');
-    const adm = [STAFF.includes(ME.role) || ME.dev ? tile('box', '총무 업무 · 용품', '#/ops') : '', can ? tile('mega', '공지', '#/notices') : '', mgr ? tile('people', '회원 관리', '#/me/members', waiting) : '',
+    const adm = [STAFF.includes(ME.role) || ME.dev ? tile('box', '총무 업무 · 용품', '#/ops') : '', ['감독','코치'].includes(ME.role) || ME.dev ? tile('whistle', '구장 · 상대팀 관리', '#/places') : '', can ? tile('mega', '공지', '#/notices') : '', mgr ? tile('people', '회원 관리', '#/me/members', waiting) : '',
       syncOk ? tile('video', '영상 연동', '#/me/sync') : '', boss ? tile('down', '백업', '#/me/backup') : '', realBoss ? tile('swap', '회장 인계', '#/me/handover') : ''].join('');
     V(`<div class="hero" style="display:flex;align-items:center;gap:16px"><div style="position:relative;flex:none">${avi(ME.photo, 68, '내 프로필 사진')}
           <button aria-label="사진 바꾸기" onclick="photoMenu()" style="position:absolute;right:-6px;bottom:-6px;width:36px;height:36px;border-radius:50%;background:#191F28;color:#fff;border:2px solid #fff;display:flex;align-items:center;justify-content:center;padding:0">${ico('cam', 14)}</button></div>
@@ -2789,7 +2821,7 @@ const ROUTES = [
   [/^#?\/?$/, home, 'home'], [/^#\/pays$/, pays, 'pay'], [/^#\/report$/, reportPage, 'pay'], [/^#\/report\/(\d{4})-(\d{1,2})$/, (y, m) => { RY = +y; RM = +m; return reportPage() }, 'pay'], [/^#\/report\/(\d{4})$/, y => { RY = +y; RM = 0; return reportPage() }, 'pay'], [/^#\/dues$/, duesPage, 'pay'], [/^#\/pay\/new\/(in|out)$/, payNew, 'pay'], [/^#\/pay\/(\d+)$/, payDetail, 'pay'],
   [/^#\/meets$/, meets, 'meet'], [/^#\/meet\/new$/, meetNew, 'meet'], [/^#\/meet\/(\d+)$/, meetDetail, 'meet'],
   [/^#\/vote\/(\d+)$/, votePage, 'meet'],
-  [/^#\/matches$/, matchesPage, 'match'], [/^#\/attend-rank$/, attendRank, 'match'], [/^#\/opps$/, oppsPage, 'match'], [/^#\/ops$/, () => { OPS_EDIT = false; return opsPage() }, 'home'], [/^#\/opp\/(\d+)$/, oppPage, 'match'], [/^#\/videos$/, videosPage, 'match'], [/^#\/video\/(\d+)$/, videoPage, 'match'], [/^#\/match\/new$/, () => matchForm(), 'match'],
+  [/^#\/matches$/, matchesPage, 'match'], [/^#\/attend-rank$/, attendRank, 'match'], [/^#\/opps$/, oppsPage, 'match'], [/^#\/places$/, placesPage, 'me'], [/^#\/ops$/, () => { OPS_EDIT = false; return opsPage() }, 'home'], [/^#\/opp\/(\d+)$/, oppPage, 'match'], [/^#\/videos$/, videosPage, 'match'], [/^#\/video\/(\d+)$/, videoPage, 'match'], [/^#\/match\/new$/, () => matchForm(), 'match'],
   [/^#\/meetup\/new$/, () => meetupForm(), 'match'], [/^#\/meetup\/edit\/(\d+)$/, meetupForm, 'match'], [/^#\/meetup\/(\d+)$/, meetupDetail, 'match'], [/^#\/match\/edit\/(\d+)$/, matchForm, 'match'], [/^#\/match\/(\d+)$/, matchDetail, 'match'],
   [/^#\/notices$/, () => noticesPage(), 'home'], [/^#\/notices\/new$/, () => noticesPage('new'), 'home'], [/^#\/notices\/edit\/(\d+)$/, id => noticesPage('edit', id), 'home'],
   [/^#\/notice\/(\d+)$/, noticePage, 'home'], [/^#\/signups\/(\d+)$/, signupsPage, 'home'],

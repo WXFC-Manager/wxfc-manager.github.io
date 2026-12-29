@@ -956,7 +956,7 @@ begin
 
  when 'reqs' then
  return jsonb_build_object('list', coalesce((select jsonb_agg(t) from (
- select id, case when coalesce(anon,false) then '익명' else by_name end by_name, title, body, status, reply, replied_by, created_at, updated_at
+ select id, case when coalesce(anon,false) and not god then '익명' else by_name end by_name, title, body, status, reply, replied_by, created_at, updated_at
  from reqs where not coalesce(secret,false) or by_id = me.id or staff order by id desc limit 300) t),'[]'::jsonb));
 
  when 'reqSave' then

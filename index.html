@@ -259,7 +259,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WKFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612291108';
+const APPVER = '202612291117';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -368,6 +368,8 @@ const LS = { get(k){ try { return localStorage.getItem(k) } catch(e){ return nul
              set(k,v){ try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k,v) } catch(e){} } };
 const CLS = { 참석:'done', 불참:'no', 미정:'wait', 부회장검토:'wait', 회장결재:'wait', 부회장결재:'wait', 총무결재:'wait', 지급대기:'ok', 승인:'ok', 지급완료:'done', 반려:'no', 접수:'wait', 처리중:'ok', 완료:'done' };
 const STAFF = ['회장','부회장','총무','감독','코치'];
+// root(개발자)는 모든 직책 권한
+const HAS = (...rs) => !!ME && (!!ME.dev || rs.includes(ME.role));
 const isStaff = () => ME && (STAFF.includes(ME.role) || !!ME.dev);  // 개발자(root) 계정도 운영진 화면
 const isAdm = () => ME && (ME.role == '회장' || !!ME.dev);  // 시스템 관리: 회장 + 개발자(최고 관리자)
 const vAdmin = () => ME && (isAdm() || !!ME.video_admin);  // 영상 관리: 회장·개발자 + 회장이 지정한 사람
@@ -764,7 +766,7 @@ let PAYN = 20;  // 결제 목록은 20개씩 보여 주고 '더보기'
 async function pays(){
   const r = await api('pays', { status: PAYF });
   const F = ['','부회장결재','총무결재','회장결재','지급대기','지급완료','반려'];
-  const canIn = ['회장','총무'].includes(ME.role);
+  const canIn = HAS('회장','총무');
   V(`<div style="display:flex;gap:8px;margin:0 0 12px"><a class="btn b-ghost" href="#/dues" style="flex:1;text-align:center;margin:0">회비 납부 현황</a><a class="btn b-ghost" href="#/report" style="flex:1;text-align:center;margin:0">결산</a></div>
     <div class="tabs">${F.map(f => `<a class="tab ${PAYF==f?'on':''}" onclick="PAYF='${f}';PAYN=20;pays()">${f||'전체'}</a>`).join('')}</div>
     ${r.list.length ? `<div class="card">${r.list.slice(0, PAYN).map(p => `<a class="it" href="#/pay/${p.id}" style="justify-content:flex-start">
@@ -808,7 +810,7 @@ function payNew(kind){
 async function payDetail(id){
   const p = (await api('pay', { id:+id })).p, proof = [];
   const kv = (k, v) => `<div class="it" style="padding:10px 0"><span class="sub" style="margin:0">${k}</span><span style="text-align:right">${v}</span></div>`;
-  const myTurn = ['부회장','총무','회장'].includes(ME.role) && p.status == ME.role + '결재';
+  const myTurn = ME.dev ? ['부회장결재','총무결재','회장결재'].includes(p.status) : ['부회장','총무','회장'].includes(ME.role) && p.status == ME.role + '결재';
   V(`<div class="hero"><div>${p.type=='수입'?'<span class="tag t-done">입금</span>':tag(p.status)}</div>
       <h1 class="ht" style="font-size:22px;margin:12px 0 0">${esc(p.title)}</h1><div class="ht" style="font-size:32px;margin-top:6px">${p.type=='수입'?'+':''}${yen(p.amount)}</div></div>
     <div class="card">${kv('구분', esc(p.type) + ' · ' + esc(p.category))}${kv(p.type=='수입' ? '등록' : '신청자', esc(p.applicant))}${p.who ? kv('보낸 사람', esc(p.who)) : ''}${kv('신청일', fdt(p.created_at))}
@@ -818,7 +820,7 @@ async function payDetail(id){
     ${(p.proof||[]).length ? card('송금 증빙', `<div class="thumbs">${thumbs(p.proof)}</div><div class="sub">지급 ${fdt(p.paid_at)}</div>`) : ''}
     ${p.type=='지출' && p.category=='구장' ? '<div id="pvc"></div>' : ''}
     ${p.type=='지출' ? card('결재 진행', stepsHtml(payLine(p))) : ''}
-    ${ME.role=='총무' && p.status=='지급대기' ? card('총무 지급', `<div class="hint">개인 위챗으로 송금한 뒤 송금 캡처를 첨부하고 지급완료를 누르세요.</div><div class="thumbs" id="pf"></div><button class="btn b-green" id="pd">지급완료</button>`) : ''}
+    ${HAS('총무') && p.status=='지급대기' ? card('총무 지급', `<div class="hint">개인 위챗으로 송금한 뒤 송금 캡처를 첨부하고 지급완료를 누르세요.</div><div class="thumbs" id="pf"></div><button class="btn b-green" id="pd">지급완료</button>`) : ''}
     ${histHtml(p.history)}
     <button class="btn b-ghost" onclick="share(window._sh)">위챗 단톡방 공유 문구 복사</button>${myTurn ? '<div style="height:70px"></div>' : ''}`);
   if(myTurn) DOCK(`<button class="btn b-ghost" style="background:var(--soft)" onclick="payAct(${p.id},'reject')">반려</button><button class="btn b-green b2" onclick="payAct(${p.id},'approve')">승인</button>`);
@@ -840,7 +842,7 @@ async function payDetail(id){
 }
 // 결재·지급 후 내가 처리할 다음 건이 있으면 바로 그 화면으로
 async function todoAll(h){ h.todo = h.todo || [];
-  if(ME && ME.role == '총무') try { const r = await rpc('payok', { p_token: TOKEN, p_d: { act:'todo' } }); const L = (r && r.todo) || [];
+  if(HAS('총무')) try { const r = await rpc('payok', { p_token: TOKEN, p_d: { act:'todo' } }); const L = (r && r.todo) || [];
     h.todo = [...L.filter(x => !h.todo.some(y => y.kind == 'pay' && y.id == x.id)), ...h.todo] } catch(_){}
   return h.todo }
 async function nextTodo(kind, id, stay){
@@ -898,24 +900,24 @@ function payLine(p){
   const ORD = { 부회장결재:0, 총무결재:1, 회장결재:2, 지급대기:3, 지급완료:3 }, RI = { 부회장:0, 총무:1, 회장:2 };
   const sk = r => p.status in ORD && ORD[p.status] > RI[r] && !f(r).who;  // 그 직책이 없어서 넘어간 단계
   return [['신청','done',p.applicant,p.created_at],
-    ['부회장 결재', sk('부회장') ? 'skip' : st('부회장','부회장결재'), nm('부회장'), at('부회장'), ME.role == '부회장'],
-    ['총무 결재', sk('총무') ? 'skip' : st('총무','총무결재'), nm('총무'), at('총무'), ME.role == '총무'],
-    ['회장 결재', sk('회장') ? 'skip' : st('회장','회장결재'), nm('회장'), at('회장'), ME.role == '회장'],
-    ['총무 지급 · 송금 캡처', p.status == '지급완료' ? 'done' : p.status == '지급대기' ? 'now' : '', f('총무','지급완료').who, f('총무','지급완료').at, ME.role == '총무']];
+    ['부회장 결재', sk('부회장') ? 'skip' : st('부회장','부회장결재'), nm('부회장'), at('부회장'), HAS('부회장')],
+    ['총무 결재', sk('총무') ? 'skip' : st('총무','총무결재'), nm('총무'), at('총무'), HAS('총무')],
+    ['회장 결재', sk('회장') ? 'skip' : st('회장','회장결재'), nm('회장'), at('회장'), HAS('회장')],
+    ['총무 지급 · 송금 캡처', p.status == '지급완료' ? 'done' : p.status == '지급대기' ? 'now' : '', f('총무','지급완료').who, f('총무','지급완료').at, HAS('총무')]];
 }
 function line(m){
   const h = m.history || [], rej = h.find(x => x.act == '반려');
   const f = r => (rej && rej.role == r ? rej : h.find(x => x.role == r && x.act == '승인')) || {};
   const st = r => rej && rej.role == r ? 'no' : h.some(x => x.role == r && x.act == '승인') ? 'done'
     : (m.status == '부회장검토' && r == '부회장') || (m.status == '회장결재' && r == '회장') ? 'now' : '';
-  return [['안건 작성','done',m.by_name,m.created_at], ['부회장 검토', m.skip_vice ? 'skip' : st('부회장'), f('부회장').who, f('부회장').at, ME.role == '부회장'],
-    ['회장 결재', st('회장'), f('회장').who, f('회장').at, ME.role == '회장']];
+  return [['안건 작성','done',m.by_name,m.created_at], ['부회장 검토', m.skip_vice ? 'skip' : st('부회장'), f('부회장').who, f('부회장').at, HAS('부회장')],
+    ['회장 결재', st('회장'), f('회장').who, f('회장').at, HAS('회장')]];
 }
 async function meetDetail(id){
   const mr = await api('meet', { id:+id }), m = mr.m, polls = mr.polls || [];
   const staff = isStaff();
   const steps = stepsHtml(line(m));
-  const canAct = (ME.role=='부회장' && m.status=='부회장검토') || (ME.role=='회장' && m.status=='회장결재');
+  const canAct = (HAS('부회장') && m.status=='부회장검토') || (HAS('회장') && m.status=='회장결재');
   V(`<div class="hero"><div>${tag(m.status)}</div><h1 class="ht" style="font-size:22px;margin:12px 0 0">${esc(m.title)}</h1><div class="hs" style="margin-top:6px">${esc(m.mdate||'')} · 작성 ${esc(m.by_name)}</div></div>
     ${m.status=='승인' ? '' : card('결재 진행', steps)}
     ${card('안건', `<div class="txt">${esc(m.agenda) || '-'}</div>${(m.files||[]).length ? '<div style="margin-top:10px">' + m.files.map(f => fileRow(f)).join('') + '</div>' : ''}`)}
@@ -992,7 +994,7 @@ function dMove(n){ const [y, m] = DYM.split('-').map(Number), d = new Date(y, m 
 async function duesPage(){
   const r = await api('dues', { ym: DYM || '' }); DYM = r.ym;
   const md = await api('myDues', { year: r.ym.slice(0,4) });
-  const can = ['회장','총무'].includes(ME.role), [y, m] = r.ym.split('-').map(Number);
+  const can = HAS('회장','총무'), [y, m] = r.ym.split('-').map(Number);
   const paid = r.list.filter(x => x.status == '납부' || x.status == '연납'), yr = r.list.filter(x => x.status == '연납'), ex = r.list.filter(x => x.status == '면제' || x.status == '면제대상'), ps = r.list.filter(x => x.status == '일시중단'), un = r.list.filter(x => x.status == '미납');
   const total = paid.filter(x => x.status == '납부').reduce((a, x) => a + Number(x.amount || 0), 0), need = r.list.length - ex.length - ps.length, pc = need ? Math.round(paid.length * 100 / need) : 0;
   const label = (typeof LANG != 'undefined' && LANG == 'zh') ? `${y}年 ${m}月` : `${y}년 ${m}월`;
@@ -1459,7 +1461,7 @@ const noticeRow = n => `<details class="it" style="display:block${n.ended ? ';op
   ${n.body && n.body.trim() != n.title.trim() ? `<div class="txt" style="margin-top:8px">${esc(n.body)}</div>` : ''}
   ${n.edit ? `<div class="row" style="margin-top:8px"><a class="btn b-ghost sm" href="#/notices/edit/${n.id}">수정</a><button class="btn b-red sm" onclick="noticeDel(${n.id})">삭제</button></div>` : ''}</details>`;
 async function noticesPage(mode, nid){
-  const can = ['회장','총무'].includes(ME.role), stf = isStaff(), r = await api('notices'); await npMerge(r.list);
+  const can = HAS('회장','총무'), stf = isStaff(), r = await api('notices'); await npMerge(r.list);
   if(mode && (can || stf)){
     const n = mode == 'edit' ? r.list.find(x => x.id == nid) : null;
     if(mode == 'edit' && !n) return location.replace('#/notices');
@@ -1514,13 +1516,13 @@ async function noticesPage(mode, nid){
   }
   V(`<div class="hero"><div class="ht" style="font-size:24px">공지</div><div class="hs">총 ${r.list.length}개</div></div>
     <div class="card">${r.list.map(nRow).join('') || empty('아직 공지가 없습니다')}</div>
-    <div class="fabs">${ME.role == '회장' ? '<a class="fab n" href="#/election/new">+ 임원 선거</a>' : ''}${can ? '<a class="fab" href="#/notices/new">+ 공지 쓰기</a>' : stf ? '<a class="fab" href="#/notices/new">+ 투표 만들기</a>' : ''}</div>`);
+    <div class="fabs">${HAS('회장') ? '<a class="fab n" href="#/election/new">+ 임원 선거</a>' : ''}${can ? '<a class="fab" href="#/notices/new">+ 공지 쓰기</a>' : stf ? '<a class="fab" href="#/notices/new">+ 투표 만들기</a>' : ''}</div>`);
 }
 async function noticePage(id){
   const [r, PR] = await Promise.all([api('notice', { id:+id }), rpc('npoll', { p_token: TOKEN, p_action: 'get', p_d: { id:+id } }).catch(() => ({}))]), n = r.n, P = PR && PR.poll;
   if(!n) return location.replace('#/notices');
   if(n.kind == 'election') return location.replace('#/election/' + n.election_id);
-  const can = ['회장','총무'].includes(ME.role) || !!(P && P.edit), sig = n.kind == 'signup';
+  const can = HAS('회장','총무') || !!(P && P.edit), sig = n.kind == 'signup';
   if(n.survey == 'size') return sizeNotice(r, id);
   V(`<div class="hero"><h1 class="ht" style="font-size:23px;margin:0">${n.pinned ? '' : ''}${esc(n.title)}</h1>
       <div class="hs" style="margin-top:6px">${sig ? `<b style="color:${n.open ? '#C8102E' : '#636E7B'}">${n.open ? '참가 신청' + (n.signup_until ? ' · ' + mdhm(n.signup_until) + '까지' : '') : '신청 마감'}</b> · ` : ''}${fdt(n.created_at).slice(0, 10)}${n.by_name ? ' · ' + esc(n.by_name) : ''}</div>
@@ -1543,7 +1545,7 @@ async function noticePage(id){
 // 내 정보의 상의·하의·등번호가 미리 채워지고, 맞으면 [이대로 신청]만 누르면 됨
 let SZEDIT = false;
 function sizeNotice(r, id){
-  const n = r.n, my = r.my, can = ['회장','총무'].includes(ME.role);
+  const n = r.n, my = r.my, can = HAS('회장','총무');
   const cur = my ? { size: my.size, size_bot: my.size_bot, back_no: my.back_no } : { size: ME.size, size_bot: ME.size_bot || ME.size, back_no: ME.back_no };
   const box = (t, x) => `<div class="szbox"><div><div class="k">상의</div><div class="v">${esc(x.size || '-')}</div></div><i></i><div><div class="k">하의</div><div class="v">${esc(x.size_bot || '-')}</div></div><i></i><div><div class="k">등번호</div><div class="v">${esc(x.back_no || '-')}</div></div></div>`;
   const editing = n.open && (SZEDIT || (!my && !cur.size));
@@ -1619,7 +1621,7 @@ async function sgDel(nid, sid, name){ if(!await ask(`${name}님을 명단에서 
 // 추천(rec) → 후보 확정(confirm, 회장) → 익명 투표(vote) → 결과(result, 동점이면 재투표)
 const dtLocal = d => { const p = x => String(x).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}` };
 function electionNew(){
-  if(ME.role != '회장'){ toast('회장만 선거를 시작할 수 있습니다'); return location.replace('#/notices') }
+  if(!HAS('회장')){ toast('회장만 선거를 시작할 수 있습니다'); return location.replace('#/notices') }
   const y = new Date().getFullYear() + 1, d = new Date(); d.setDate(d.getDate() + 7); d.setHours(22, 0, 0, 0);
   V(card('임원 선거 시작', `<label>제목</label><input id="et" value="${y}년 임원 선거">
     <label>안내</label><textarea id="eb" style="min-height:100px">회장 · 부회장 · 감독 후보를 추천해 주세요. 본인을 고르면 출마입니다. 추천 내용은 회장만 봅니다.</textarea>
@@ -1638,7 +1640,7 @@ async function electionPage(id){
   const r = await api('election', { id:+id });
   if(!r || !r.e) return location.replace('#/notices');
   if(EL.id != r.e.id) EL = { id:r.e.id, pos:0, pick:{ ...r.mine }, named:!!r.mine_named, reason:r.mine_reason || '', edit:false, vote:{} };
-  const e = r.e, ph = e.phase, boss = ME.role == '회장', POS = e.positions, M = Object.fromEntries(r.members.map(m => [m.id, m]));
+  const e = r.e, ph = e.phase, boss = HAS('회장'), POS = e.positions, M = Object.fromEntries(r.members.map(m => [m.id, m]));
   const st = { rec:`추천 중 · ${mdhm(e.rec_until)}까지`, confirm:'추천 마감 · 후보 확정 중', vote:`익명 투표 · ${mdhm(e.vote_until)}까지${e.round > 1 ? ' · 재투표' : ''}`, result:'결과 발표' }[ph];
   const hero = `<div class="hero"><h1 class="ht" style="font-size:24px;margin:0">${esc(e.title)}</h1><div class="hs" style="margin-top:6px"><b style="color:${ph == 'result' || ph == 'confirm' ? '#636E7B' : '#C8102E'}">${st}</b></div>
     ${r.notice && r.notice.body && ph == 'rec' ? `<div class="txt" style="margin-top:8px">${esc(r.notice.body)}</div>` : ''}</div>`;
@@ -2509,7 +2511,7 @@ async function org(){
 // #/me 는 한눈에 보는 요약, 자세한 항목은 #/me/<항목> 하위 화면으로 분리
 async function mePage(sec){
   if(!sec) await apiQuiet('me').then(x => { if(x && x.me) Object.assign(ME, x.me) }).catch(() => {});  // 내정보는 항상 최신 사진·정보로
-  const r = await api('mePage'), boss = isAdm(), mgr = boss || ['부회장','총무'].includes(ME.role), realBoss = ME.role == '회장', can = ['회장','총무'].includes(ME.role) || !!ME.dev, syncOk = ['회장','부회장'].includes(ME.role) || !!ME.dev;
+  const r = await api('mePage'), boss = isAdm(), mgr = boss || HAS('부회장','총무'), realBoss = HAS('회장'), can = HAS('회장','총무'), syncOk = ['회장','부회장'].includes(ME.role) || !!ME.dev;
   const others = r.users.filter(u => u.approved && u.id != ME.id);
   let waiting = r.users.filter(u => !u.approved).length;
   if(mgr && !boss && !sec) try { const M = await rpc('mem', { p_token: TOKEN, p_action: 'list', p_d: {} }); waiting = (M.users || []).filter(u => !u.approved).length } catch(_){}

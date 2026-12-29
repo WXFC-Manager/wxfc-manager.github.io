@@ -613,7 +613,7 @@ begin
  'depart',rd.depart,'seats',rd.seats,'areas',rd.areas,
  'pax', coalesce((select jsonb_agg(jsonb_build_object('id',x.member_id,'name',m.name,'pickup',x.pickup) order by x.at) from ride_pax x join members m on m.id=x.member_id where x.ride_id=rd.id),'[]'::jsonb),
  'wait', coalesce((select jsonb_agg(jsonb_build_object('id',x.member_id,'name',m.name,'pickup',x.pickup) order by x.at) from ride_pax x join members m on m.id=x.member_id where x.wait_ride=rd.id and x.ride_id is null),'[]'::jsonb),
- 'gpax', coalesce((select jsonb_agg(jsonb_build_object('gid',g.id,'name',g.name,'pickup',g.pickup,'contact',case when rd.driver_id=me.id or me.role in ('회장','부회장','총무','감독','코치') then g.contact end) order by g.id) from guest_regs g where g.ride_id=rd.id),'[]'::jsonb)) order by rd.created_at)
+ 'gpax', coalesce((select jsonb_agg(jsonb_build_object('gid',g.id,'name',g.name,'pickup',g.pickup,'contact',case when rd.driver_id=me.id or me.role in ('회장','부회장','총무','감독','코치') or coalesce(me.dev,false) then g.contact end) order by g.id) from guest_regs g where g.ride_id=rd.id),'[]'::jsonb)) order by rd.created_at)
  from rides rd join members d on d.id=rd.driver_id where rd.match_id=mid),'[]'::jsonb),
  'reqs', coalesce((select jsonb_agg(jsonb_build_object('id',x.member_id,'name',m.name,'pickup',x.pickup) order by x.at)
  from ride_pax x join members m on m.id=x.member_id where x.match_id=mid and x.ride_id is null and x.wait_ride is null),'[]'::jsonb),

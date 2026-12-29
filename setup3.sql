@@ -737,13 +737,14 @@ begin
  if me.id is null then return jsonb_build_object('err','다시 로그인해 주세요','auth',true); end if;
  if coalesce(p_d->>'act','') = 'todo' then
   return jsonb_build_object('todo', coalesce((select jsonb_agg(t) from (select 'pay' kind, id, title, status from pays
-   where status = '총무결재' and me.role = '총무' order by id) t),'[]'::jsonb));
+   where (status = '총무결재' and me.role = '총무') or (coalesce(me.dev,false) and status in ('부회장결재','총무결재','회장결재')) order by id) t),'[]'::jsonb));
  end if;
  select * into p from pays where id = (p_d->>'id')::bigint for update;
  if p.id is null then return _err('없는 항목입니다'); end if;
  if p.status not in ('부회장결재','총무결재','회장결재') then return _err('지금은 결재할 수 있는 단계가 아닙니다'); end if;
  need := replace(p.status,'결재','');
- if me.role <> need then return _err(need||'이(가) 결재할 차례입니다'); end if;
+ if me.role <> need and not coalesce(me.dev,false) then return _err(need||'이(가) 결재할 차례입니다'); end if;
+ if coalesce(me.dev,false) then me.role := need; end if;  -- root가 결재하면 그 단계 직책으로 기록
  ok := p_d->>'act' = 'approve';
  p.history := p.history || _hist(me, case when ok then '승인' else '반려' end, p_d->>'comment');
  if ok then p := _pay_route(p); else p.status := '반려'; p.reject_reason := coalesce(p_d->>'comment',''); end if;

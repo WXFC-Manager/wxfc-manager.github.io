@@ -62,7 +62,7 @@ begin
  if p_action = 'req' then
   if coalesce(trim(p_d->>'title'),'') = '' then return _err('제목을 입력하세요'); end if;
   insert into reqs(by_id,by_name,title,body,anon,secret) values(me.id, me.name, left(trim(p_d->>'title'),200), left(coalesce(p_d->>'body',''),5000),
-   coalesce((p_d->>'anon')::boolean,false), coalesce((p_d->>'secret')::boolean,false)) returning id into xid;
+   false, coalesce((p_d->>'secret')::boolean,false)) returning id into xid;
   perform _notify(_ids(array['회장','부회장','총무','감독','코치']), case when coalesce((p_d->>'secret')::boolean,false) then '회원 요청사항 (🔒 비밀글)' else '회원 요청사항' end,
    case when coalesce((p_d->>'anon')::boolean,false) then '익명' else me.name end||': '||trim(p_d->>'title'), '#/req/'||xid);
   return jsonb_build_object('id', xid);

@@ -1,29 +1,4 @@
--- 패치 (12/29 오후 이후 새 변경분만): 앱 버전 관리 + 요청사항 수정·보존기간·익명·비밀글
--- 12/29까지의 변경(patch.sql · patch2.sql · patch3.sql)은 모두 적용 확인됨 (verify.sql 21개 ✅)
-set search_path=public, extensions;
-
-
--- ===== 앱 버전 관리 (12/29): 앱으로 접속하면 버전을 기록 · 회원 관리에서 설치 현황 =====
-alter table members add column if not exists app_ver int;
-alter table members add column if not exists app_seen timestamptz;
-create or replace function appver(p_token text, p_ver int) returns jsonb
-language plpgsql security definer set search_path=public as $$
-declare me members;
-begin
- select m.* into me from sessions s join members m on m.id = s.member_id
-  where s.token::text = p_token and m.approved and s.created_at > now() - interval '180 days';
- if me.id is null then return jsonb_build_object('err','다시 로그인해 주세요','auth',true); end if;
- if p_ver is null or p_ver < 1 or p_ver > 100000 then return _err('버전 오류'); end if;
- update members set app_ver = p_ver, app_seen = now() where id = me.id;
- return jsonb_build_object('ok', true);
-end $$;
-grant execute on function appver(text,int) to anon, authenticated;
-
-
--- ===== 요청사항 (12/29): 작성자 수정·삭제 + '완료' 후 90일 보존 =====
-alter table reqs add column if not exists edited_at timestamptz;
-alter table reqs add column if not exists anon boolean default false;
-alter table reqs add column if not exists secret boolean default false;
+-- 12/29 이후 변경분: 요청사항 익명 옵션 제거 (새 글은 항상 이름 표시, 기존 익명 글은 그대로 가림)
 create or replace function mem(p_token text, p_action text, p_d jsonb default '{}') returns jsonb
 language plpgsql security definer set search_path=public, extensions as $$
 declare me members; t members; boss boolean; vice boolean; sec boolean; nr text; xid bigint; rq reqs;
@@ -37,7 +12,7 @@ begin
  if p_action = 'req' then
   if coalesce(trim(p_d->>'title'),'') = '' then return _err('제목을 입력하세요'); end if;
   insert into reqs(by_id,by_name,title,body,anon,secret) values(me.id, me.name, left(trim(p_d->>'title'),200), left(coalesce(p_d->>'body',''),5000),
-   coalesce((p_d->>'anon')::boolean,false), coalesce((p_d->>'secret')::boolean,false)) returning id into xid;
+   false, coalesce((p_d->>'secret')::boolean,false)) returning id into xid;
   perform _notify(_ids(array['회장','부회장','총무','감독','코치']), case when coalesce((p_d->>'secret')::boolean,false) then '회원 요청사항 (🔒 비밀글)' else '회원 요청사항' end,
    case when coalesce((p_d->>'anon')::boolean,false) then '익명' else me.name end||': '||trim(p_d->>'title'), '#/req/'||xid);
   return jsonb_build_object('id', xid);
@@ -158,44 +133,4 @@ begin
 end $$;
 grant execute on function mem(text,text,jsonb) to anon, authenticated;
 
--- ===== 보안 강화: 외부에서 직접 부를 수 있는 함수·테이블을 앱이 쓰는 것만 남김 =====
-create temp table _sec_before as select
- (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname like '\_%' and has_function_privilege('anon', p.oid, 'execute')) as fn,
- (select count(*) from information_schema.role_table_grants where table_schema = 'public' and grantee in ('anon','authenticated')) as tb;
-do $$ declare f record; s text; begin
- -- 1) public 스키마 함수 실행 권한을 모두 회수 (확장 기능 소유 함수는 제외)
- for f in select p.oid::regprocedure as sig from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-   where n.nspname = 'public' and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e') loop
-  execute format('revoke all on function %s from public, anon, authenticated', f.sig);
- end loop;
- -- 2) 앱·자동화가 실제로 부르는 입구 함수만 다시 허용
- foreach s in array array['ping()','login(text,text,text)','api(text,text,jsonb)','video_sync(text,jsonb,jsonb)',
-   'back_taken(text)','ride(text,text,jsonb)','ledger(text,integer)','webpush(text,text,jsonb)','webpush_work(text,text,jsonb)',
-   'ops(text,text,jsonb)','leaving(text)','settle(text,text,jsonb)','guest_pub(text,jsonb)','guests(text,text,jsonb)',
-   'awards(text,text,jsonb)','register(text,text,text,text,text,text,text,text,boolean)','refs(text,text,jsonb)',
-   'meetups(text,text,jsonb)','vc(text,text,jsonb)','duespay(text,text,jsonb)','payok(text,jsonb)','appver(text,integer)',
-   'mem(text,text,jsonb)','npoll(text,text,jsonb)','noshow(text,jsonb)','venue(text,text,jsonb)','rules_doc(text)'] loop
-  if to_regprocedure(s) is not null then execute format('grant execute on function %s to anon, authenticated', s); end if;
- end loop;
- -- 3) 모든 테이블 RLS 켜기 + 익명 키로 테이블 직접 읽기/쓰기 차단 (앱은 함수로만 접근)
- for f in select c.oid::regclass as t from pg_class c join pg_namespace n on n.oid = c.relnamespace
-   where n.nspname = 'public' and c.relkind in ('r','p') loop
-  execute format('alter table %s enable row level security', f.t);
- end loop;
- execute 'revoke all on all tables in schema public from anon, authenticated';
- execute 'revoke all on all sequences in schema public from anon, authenticated';
- -- 4) 앞으로 새로 만드는 함수·테이블도 기본은 잠금 (필요한 것만 명시적으로 허용)
- execute 'alter default privileges in schema public revoke all on tables from anon, authenticated';
- execute 'alter default privileges in schema public revoke all on sequences from anon, authenticated';
- execute 'alter default privileges in schema public revoke execute on functions from anon, authenticated';
- execute 'alter default privileges revoke execute on functions from public';
-end $$;
-
-select '설치 완료 · 외부 호출 가능 함수 ' ||
- (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'execute')) ||
- '개 · 내부 함수 노출 ' ||
- (select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname like '\_%' and has_function_privilege('anon', p.oid, 'execute')) ||
- '개 · RLS 꺼진 테이블 ' ||
- (select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'public' and c.relkind = 'r' and not c.relrowsecurity) ||
- '개 · 익명 테이블 권한 ' ||
- (select count(*) from information_schema.role_table_grants where table_schema = 'public' and grantee in ('anon','authenticated')) || '개 (패치 전: 내부 함수 노출 ' || (select fn from _sec_before) || '개, 익명 테이블 권한 ' || (select tb from _sec_before) || '개)' as result;
+select '설치 완료' as result;

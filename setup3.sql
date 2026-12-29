@@ -1,4 +1,6 @@
 -- WKFC 설치 3/4: setup.sql → setup2.sql 다음에 실행 (결산 결재 · 게스트 링크 · 연말 시상 · 추천인 · 평일 운동 · 구장 사용권 · 회비 QR 송금)
+-- setup2.sql 이 모든 함수 권한을 거두므로, setup.sql 에서 만든 화면용 함수 권한을 다시 줌
+grant execute on function back_taken(text), ride(text,text,jsonb), ledger(text,int), webpush(text,text,jsonb), webpush_work(text,text,jsonb), ops(text,text,jsonb), leaving(text) to anon, authenticated;
 -- 결산 발행 결재: 총무(또는 회장)가 월말·연말 결산 발행을 요청 → 감사 확인 + 회장 승인 → 전체 공지로 자동 발행
 -- 감사는 회장이 결산 화면에서 지정 (직책과 별개 · 1명). 감사가 없으면 회장 승인만으로 발행
 alter table members add column if not exists auditor boolean default false;

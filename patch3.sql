@@ -130,4 +130,6 @@ begin
 end $$;
 grant execute on function ride(text,text,jsonb) to anon, authenticated;
 
+-- setup2.sql 이 모든 함수 권한을 거두므로, setup.sql 에서 만든 화면용 함수 권한을 다시 줌
+grant execute on function back_taken(text), ride(text,text,jsonb), ledger(text,int), webpush(text,text,jsonb), webpush_work(text,text,jsonb), ops(text,text,jsonb), leaving(text) to anon, authenticated;
 select '설치 완료' as result;

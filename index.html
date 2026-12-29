@@ -259,7 +259,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WKFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612291117';
+const APPVER = '202612291501';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -436,7 +436,11 @@ async function rpc(fn, body){
   catch(e){ toast('인터넷 연결을 확인하세요'); throw e }
   finally { if(!--INFLIGHT) IDLE.splice(0).forEach(f => f()) }
   if(!r.ok){ toast(r.status >= 500 || r.status === 0 ? '서버가 잠시 응답하지 않습니다. 잠시 후 다시 시도하세요' : '요청 오류 ('+r.status+')'); throw new Error(r.status) }
-  return r.json();
+  const j = await r.json();
+  // 저장이 성공하면 '작성 중인 내용' 경고를 끔 (api()와 같은 규칙) — 안 끄면 저장 뒤 화면이 안 넘어가 두 번 저장되는 일이 생김
+  const act = body && (body.p_action || (body.p_d && body.p_d.act)) || '';
+  if(fn != 'api' && j && !j.err && !/^(list|get|info|todo|stats)$/.test(act) && Date.now() - LASTACT < 15000) DIRTY = false;
+  return j;
 }
 // 저장·승인 버튼은 서버 응답이 올 때까지 잠가 두 번 처리되지 않게 함
 document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('button.btn'); if(!b) return;
@@ -724,6 +728,18 @@ const nSub = n => n.poll ? (n.poll.open ? '투표' + (n.poll.deadline ? ' · ' +
   : n.kind == 'election' && n.el ? ({ rec: `추천 받는 중 · ${mdhm(n.el.rec_until)}까지`, confirm: '추천 마감 · 후보 확정 중', vote: `익명 투표 중 · ${mdhm(n.el.vote_until)}까지`, result: '결과 발표' })[n.el.phase]
   : fdt(n.created_at).slice(0, 10) + (n.ended ? ' · 게시 종료' : '');
 const nRow = n => `<a class="it" href="#/${n.kind == 'election' ? 'election/' + n.election_id : 'notice/' + n.id}"><div class="grow"><div style="font-weight:700">${n.pinned ? '' : ''}${esc(n.title)}</div><div class="sub">${nSub(n)}</div></div>${nPill(n) || `<span style="color:#B0B8C1">${ico('chev', 18)}</span>`}</a>`;
+// 홈: 다가오는 평일 운동 (2주 안, 최대 3개)
+async function homeMeetups(){
+  if(!ME || ME.role == undefined) return;
+  let L; try { L = ((await rpc('meetups', { p_token: TOKEN, p_action: 'list', p_d: {} })) || {}).list || [] } catch(_){ return }
+  const now = Date.now(), U2 = L.filter(u => !u.canceled && new Date(u.starts_at).getTime() > now - 3600e3 && new Date(u.starts_at).getTime() < now + 14 * 86400e3).slice(0, 3), b = $('#homemu');
+  if(!b || !U2.length) return;
+  b.innerHTML = card('평일 운동', U2.map(u => { const d = new Date(u.starts_at), dd = Math.round((new Date(d).setHours(0,0,0,0) - new Date().setHours(0,0,0,0)) / 86400e3);
+    return `<a class="it" href="#/meetup/${u.id}"><div class="date" style="width:52px;padding:7px 0;background:#EAF1FF;color:#2F6FEB;flex:none"><div class="dm" style="color:#2F6FEB">${dd == 0 ? '오늘' : 'D-' + dd}</div><div class="dd">${d.getDate()}</div></div>
+      <div class="grow"><div style="font-weight:700">${esc(u.title)}</div><div class="sub" style="margin:0">${WD[d.getDay()]} ${hm(u.starts_at)} · ${esc((u.place || '장소 미정').split('\n')[0].slice(0, 24))} · ${u.yes}${u.cap ? '/' + u.cap : ''}명</div></div>
+      ${u.mine == '참석' ? '<span class="pill ok">✓ 갈게요</span>' : u.cap && u.yes >= u.cap ? '<span class="pill g">마감</span>' : '<span class="pill">참여하기</span>'}</a>` }).join(''),
+    '<a class="link" style="color:#636E7B" href="#/matches">일정 ›</a>');
+}
 async function home(){
   const h = await api('home'), nx = h.next; await npMerge(h.notices), W = ['일','월','화','수','목','금','토'];
   const day0 = t => { const d = new Date(t); d.setHours(0,0,0,0); return d };
@@ -745,6 +761,7 @@ async function home(){
         <div class="date" style="width:60px;padding:9px 0;background:#191F28;color:#fff"><div class="dm" style="color:#C9CED6">${days == 0 ? '오늘' : 'D-' + days}</div><div class="dd">${new Date(nx.starts_at).getDate()}</div></div>
         <div class="grow"><div style="font-size:17px;font-weight:700">${esc(nx.title)}${nx.opponent ? ' vs ' + esc(nx.opponent) : ''}</div>
         <div class="sub">${W[new Date(nx.starts_at).getDay()]}요일 ${fdt(nx.starts_at).slice(11)} · ${esc(nx.venue || '구장 미정')}</div><div class="sub" id="nxwx" style="margin:2px 0 0"></div></div></a>`, '<a class="link" style="color:#636E7B" href="#/matches">일정 ›</a>') : ''}
+    <div id="homemu"></div>
     ${h.notices && h.notices.length ? card('공지', h.notices.map(nRow).join(''), `<a class="link" style="color:#636E7B" href="#/notices">전체 ›</a>`) : ''}
     ${h.polls.length ? card('투표', h.polls.map(v => `<a class="it" href="#/vote/${v.id}"><div class="grow"><div style="font-weight:700">${esc(v.title)}</div>${v.deadline ? `<div class="sub">${mdhm(v.deadline)}까지</div>` : ''}</div>${v.voted ? '<span class="pill ok">✓ 투표함</span>' : '<span class="pill">투표하기</span>'}</a>`).join('')) : ''}
     ${ME.leaving_at ? `<a class="card" href="#/me/dues" style="display:flex;align-items:center;gap:12px;background:#FFF4CC"><span class="grow"><b>탈퇴 예정 상태예요</b><div class="sub" style="margin:2px 0 0;color:#5C4700">회비 미납 3개월 · 경기 참석 시 1회 참석비 · 미납 회비를 내면 회원으로 돌아가요</div></span><span class="link">›</span></a>` : ''}
@@ -755,7 +772,7 @@ async function home(){
       <a class="btn b-ghost sm" href="#/report">결산 보기</a></div>
     ${h.dues_amount > 0 && h.mydue && h.mydue != '해당없음' ? `<a class="card" href="#/dues" style="display:flex;align-items:center;gap:12px"><div class="grow"><div class="sub" style="margin:0">이번 달 내 회비</div><div style="font-weight:800;font-size:18px">${yen(h.dues_amount)}</div></div>${dueTag(h.mydue)}</a>` : ''}`);
   a2hsHint();
-  if(nx) wxFill('#nxwx', nx.starts_at); startList();
+  if(nx) wxFill('#nxwx', nx.starts_at); startList(); homeMeetups();
   rpc('awards', { p_token: TOKEN || '', p_action: 'state', p_d: {} }).then(r => { const b = $('#awbox'); if(!b || !r || !r.open) return; b.innerHTML = `<a class="card" href="#/awards/${r.open}" style="display:flex;align-items:center;gap:12px;background:#FFF4CC"><span style="font-size:28px">🏆</span><span class="grow"><b>${r.open} 연말 시상 발표</b><div class="sub" style="margin:2px 0 0;color:#5C4700">올해의 MVP·출석왕·카풀왕을 확인해 보세요</div></span>${ico('chev', 18)}</a>` }).catch(() => {});
   rpc('settle', { p_token: TOKEN || '', p_action: 'mine', p_d: {} }).then(r => { const l = (r && r.list) || [], b = $('#stodo'); if(!b || !l.length) return;
     b.innerHTML = `<a class="todo" href="#/report/${l[0].period}"><span class="n">${l.length}</span><span class="grow"><b>결산 발행 승인이 필요해요</b><div class="s">${esc(l[0].title)}${l.length > 1 ? ` 외 ${l.length - 1}건` : ''}</div></span>${ico('chev', 18)}</a>` }).catch(() => {});

@@ -232,6 +232,9 @@ begin
  on conflict(name) do update set address=coalesce(nullif(excluded.address,''), venues.address), updated_at=now(); end if;
  if trim(coalesce(p_d->>'opponent','')) <> '' then insert into opponents(name) values(left(trim(p_d->>'opponent'),40)) on conflict(name) do nothing; end if;
  if xid is null then
+ -- 같은 경기를 방금 한 번 더 누른 경우 새로 만들지 않음
+ select id into xid from matches where title = trim(p_d->>'title') and starts_at = (p_d->>'starts_at')::timestamptz and not coalesce(canceled,false) and by_id = me.id and created_at > now() - interval '10 minutes' limit 1;
+ if xid is not null then return jsonb_build_object('ok',true,'id',xid); end if;
  insert into matches(title,opponent,starts_at,venue,address,map_url,format,need,memo,deadline,by_id,by_name,rsvp_notify,lat,lng)
  values(trim(p_d->>'title'), left(trim(coalesce(p_d->>'opponent','')),40), (p_d->>'starts_at')::timestamptz, coalesce(p_d->>'venue',''),
  coalesce(p_d->>'address',''), coalesce(p_d->>'map_url',''), coalesce(p_d->>'format','11인제'), coalesce(nullif(p_d->>'need','')::int,11),

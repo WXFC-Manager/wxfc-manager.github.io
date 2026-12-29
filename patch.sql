@@ -297,6 +297,9 @@ begin
   if t < now() - interval '1 hour' then return _err('지난 시간으로는 만들 수 없어요'); end if;
   n := nullif(p_d->>'cap','')::int; if n is not null and (n < 2 or n > 60) then return _err('모집 인원은 2~60명'); end if;
   if nullif(p_d->>'id','') is null then
+   -- 같은 사람이 같은 제목·시간으로 방금 올린 게 있으면 새로 만들지 않음 (두 번 눌림 방지)
+   select * into x from meetups where by_id = me.id and title = left(trim(p_d->>'title'),40) and starts_at = t and not canceled and created_at > now() - interval '10 minutes';
+   if x.id is not null then return jsonb_build_object('ok',true,'id',x.id); end if;
    insert into meetups(title,starts_at,place,cap,memo,by_id,by_name) values(left(trim(p_d->>'title'),40), t, left(coalesce(p_d->>'place',''),300), n, left(coalesce(p_d->>'memo',''),300), me.id, me.name) returning * into x;
    insert into meetup_rsvps(meetup_id,member_id,status) values(x.id, me.id, '참석');
    if coalesce((p_d->>'notify')::boolean, true) then

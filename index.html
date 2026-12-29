@@ -259,7 +259,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WKFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612291558';
+const APPVER = '202612291606';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -2463,7 +2463,7 @@ async function reqsPage(open){
   V(`<div class="card"><div class="ct">요청사항</div>
       <div class="hint">운영진에게 건의·요청할 내용을 남겨 주세요. 운영진이 답변하면 알림이 갑니다. 내가 쓴 요청은 완료 전까지 고칠 수 있고, <b>완료된 요청은 ${r.keep_days || 90}일 뒤 자동으로 지워져요.</b></div>
       <div id="rf"><button class="btn" id="rn">+ 요청하기</button></div></div>
-    ${r.list.map(q => `<div class="card" id="q${q.id}"><div class="ct"><span>${esc(q.title)}</span>${tag(q.status)}</div>
+    ${r.list.map(q => q.locked ? `<div class="card" id="q${q.id}" style="color:#8B95A1"><div class="ct"><span>🔒 비밀글입니다</span>${tag(q.status)}</div><div class="sub">작성자와 운영진만 볼 수 있어요 · ${fdt(q.created_at)}</div></div>` : `<div class="card" id="q${q.id}"><div class="ct"><span>${q.secret ? '🔒 ' : ''}${esc(q.title)}</span>${tag(q.status)}</div>
       <div id="qb${q.id}">${q.body ? `<div class="txt">${esc(q.body)}</div>` : ''}<div class="sub">${esc(q.by_name)} · ${fdt(q.created_at)}${q.edited_at ? ' · 수정됨' : ''}${q.del_at ? ` · <span style="color:#B3261E">${fdt(q.del_at).split(' ')[0]} 자동 삭제</span>` : ''}</div>
       ${q.mine || staff ? `<div class="row" style="gap:14px;margin-top:6px">${q.mine && q.status != '완료' ? `<a class="link" style="cursor:pointer" onclick="reqEdit(${q.id})">수정</a>` : ''}<a class="link" style="cursor:pointer;color:#B3261E" onclick="reqDel(${q.id})">삭제</a></div>` : ''}</div>
       ${q.reply ? `<div style="background:#F3F8FF;border-radius:10px;padding:10px 12px;margin-top:10px"><div class="sub" style="margin:0 0 4px">↳ ${esc(q.replied_by)} 답변 · ${fdt(q.updated_at)}</div><div class="txt">${esc(q.reply)}</div></div>` : ''}
@@ -2473,9 +2473,12 @@ async function reqsPage(open){
         <button class="btn b-ghost sm" onclick="reqReply(${q.id})">답변 저장</button></div>` : ''}</div>`).join('') || empty('아직 요청사항이 없습니다')}`);
   $('#rn').onclick = () => {
     $('#rf').innerHTML = `<label style="margin-top:12px">제목</label><input id="rt" placeholder="예) 토요일 경기 시간 변경 요청">
-      <label>내용</label><textarea id="rb" placeholder="자세한 내용"></textarea><button class="btn b-green" id="rs">보내기</button>`;
+      <label>내용</label><textarea id="rb" placeholder="자세한 내용"></textarea>
+      <label style="display:flex;gap:8px;align-items:center;margin:10px 0 0;color:var(--ink);font-weight:500"><input type="checkbox" id="ra" style="width:22px;height:22px;margin:0">익명으로 쓰기 <span class="sub" style="margin:0">(내 이름이 운영진에게도 안 보여요)</span></label>
+      <label style="display:flex;gap:8px;align-items:center;margin:8px 0 0;color:var(--ink);font-weight:500"><input type="checkbox" id="rsec" style="width:22px;height:22px;margin:0">🔒 비밀글 <span class="sub" style="margin:0">(나와 운영진만 볼 수 있어요)</span></label>
+      <button class="btn b-green" id="rs">보내기</button>`;
     $('#rs').onclick = async e => { e.target.disabled = true;
-      try { await rpc('mem', { p_token: TOKEN, p_action: 'req', p_d: { title:$('#rt').value.trim(), body:$('#rb').value } }); toast('요청을 보냈습니다'); reqsPage() } catch(x){ e.target.disabled = false } };
+      try { await rpc('mem', { p_token: TOKEN, p_action: 'req', p_d: { title:$('#rt').value.trim(), body:$('#rb').value, anon:$('#ra').checked, secret:$('#rsec').checked } }); DIRTY = false; toast('요청을 보냈습니다'); reqsPage() } catch(x){ e.target.disabled = false } };
   };
   if(open){ const el = $('#q' + open); if(el){ el.scrollIntoView({ block:'center' }); el.style.boxShadow = '0 0 0 2px #FFC83D' } }
 }

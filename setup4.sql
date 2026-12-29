@@ -46,6 +46,8 @@ begin
 end $$;
 grant execute on function appver(text,int) to anon, authenticated;
 
+alter table reqs add column if not exists anon boolean default false;
+alter table reqs add column if not exists secret boolean default false;
 alter table reqs add column if not exists edited_at timestamptz;
 create or replace function mem(p_token text, p_action text, p_d jsonb default '{}') returns jsonb
 language plpgsql security definer set search_path=public, extensions as $$
@@ -59,8 +61,10 @@ begin
  -- 건의(요청사항): 게스트 포함 누구나
  if p_action = 'req' then
   if coalesce(trim(p_d->>'title'),'') = '' then return _err('제목을 입력하세요'); end if;
-  insert into reqs(by_id,by_name,title,body) values(me.id, me.name, left(trim(p_d->>'title'),200), left(coalesce(p_d->>'body',''),5000)) returning id into xid;
-  perform _notify(_ids(array['회장','부회장','총무','감독','코치']), '회원 요청사항', me.name||': '||trim(p_d->>'title'), '#/req/'||xid);
+  insert into reqs(by_id,by_name,title,body,anon,secret) values(me.id, me.name, left(trim(p_d->>'title'),200), left(coalesce(p_d->>'body',''),5000),
+   coalesce((p_d->>'anon')::boolean,false), coalesce((p_d->>'secret')::boolean,false)) returning id into xid;
+  perform _notify(_ids(array['회장','부회장','총무','감독','코치']), case when coalesce((p_d->>'secret')::boolean,false) then '회원 요청사항 (🔒 비밀글)' else '회원 요청사항' end,
+   case when coalesce((p_d->>'anon')::boolean,false) then '익명' else me.name end||': '||trim(p_d->>'title'), '#/req/'||xid);
   return jsonb_build_object('id', xid);
  end if;
 
@@ -68,9 +72,15 @@ begin
  if p_action = 'reqs' then
   delete from reqs where status = '완료' and coalesce(updated_at, created_at) < now() - interval '90 days';
   return jsonb_build_object('keep_days', 90, 'list', coalesce((select jsonb_agg(z) from (
-   select id, by_name, title, body, status, reply, replied_by, created_at, updated_at, edited_at, coalesce(by_id = me.id, false) as mine,
+   -- 비밀글: 작성자·운영진만 내용 · 익명: 이름 숨김 (운영진에게도)
+   select id, status, created_at, updated_at, edited_at, coalesce(anon,false) anon, coalesce(secret,false) secret, mine, locked,
+    case when locked then '🔒 비밀글입니다' else title end as title, case when locked then null else body end as body,
+    case when locked then null else reply end as reply, case when locked then null else replied_by end as replied_by,
+    case when coalesce(anon,false) then case when mine then '익명 (나)' else '익명' end else by_name end as by_name,
     case when status = '완료' then coalesce(updated_at, created_at) + interval '90 days' end as del_at
-   from reqs order by id desc limit 300) z),'[]'::jsonb));
+   from (select r.*, coalesce(r.by_id = me.id, false) as mine,
+     coalesce(r.secret,false) and r.by_id is distinct from me.id and not (me.role in ('회장','부회장','총무','감독','코치') or coalesce(me.dev,false)) as locked
+    from reqs r) r2 order by id desc limit 300) z),'[]'::jsonb));
  end if;
  -- 내 요청 고치기('완료' 전까지, 작성자) · 지우기(작성자 또는 운영진)
  if p_action in ('req_edit','req_del') then

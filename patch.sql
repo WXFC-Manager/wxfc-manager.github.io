@@ -1,4 +1,4 @@
--- 패치 (12/28): 12월 내년 1월 회비·연납 + 회비 내기 탭(당월·미리·연납) + 결제 라인(부회장→총무→회장) + 로그인 기기 3개 + 공지 투표 + 회원 관리 권한(회장·부회장·총무) + 장기 게스트 가입·전환 + 회비 정상 운영(총무만 면제) + 결제안 본인 결재 자동 승인
+-- 패치 (12/29): 경기 후 출석 확인·노쇼 + 12월 내년 1월 회비·연납 + 회비 내기 탭(당월·미리·연납) + 결제 라인(부회장→총무→회장) + 로그인 기기 3개 + 공지 투표 + 회원 관리 권한(회장·부회장·총무) + 장기 게스트 가입·전환 + 회비 정상 운영(총무만 면제) + 결제안 본인 결재 자동 승인
 -- (12/15 이전 패치는 이미 적용됨)
 set search_path=public, extensions;
 -- ===== 회비 정상 운영 (12/15): 총무만 면제, 나머지 회원 모두 회비 대상, 12월부터 회비 관리 시작 =====
@@ -849,5 +849,68 @@ begin
  return _err('알 수 없는 요청');
 end $$;
 grant execute on function duespay(text,text,jsonb) to anon, authenticated;
+
+
+-- ===== 경기 후 출석 확인 · 노쇼 (12/29): 참석 눌렀는데 안 온 사람을 운영진이 체크 → 출석·시상·MVP에서 빠짐 · 노쇼 기록은 운영진만 =====
+alter table matches add column if not exists att_checked_at timestamptz;
+alter table matches add column if not exists att_checked_by text;
+alter table matches add column if not exists att_noti boolean default false;
+
+create or replace function noshow(p_token text, p_d jsonb default '{}') returns jsonb
+language plpgsql security definer set search_path=public as $$
+declare me members; x matches; ids bigint[]; y int;
+begin
+ select m.* into me from sessions s join members m on m.id = s.member_id
+  where s.token::text = p_token and m.approved and s.created_at > now() - interval '180 days';
+ if me.id is null then return jsonb_build_object('err','다시 로그인해 주세요','auth',true); end if;
+ if not (me.role in ('회장','부회장','총무','감독','코치') or coalesce(me.dev,false)) then return _err('운영진만 볼 수 있어요'); end if;
+
+ if coalesce(p_d->>'act','') = 'stats' then
+  y := coalesce(nullif(p_d->>'year','')::int, extract(year from now() at time zone 'Asia/Shanghai')::int);
+  return jsonb_build_object('year', y,
+   'checked', (select count(*) from matches where att_checked_at is not null and not coalesce(canceled,false)
+     and extract(year from starts_at at time zone 'Asia/Shanghai') = y),
+   'list', coalesce((select jsonb_agg(t order by t.cnt desc, t.name) from (
+     select m.id, m.name, m.photo, count(*) cnt,
+      jsonb_agg(to_char(x2.starts_at at time zone 'Asia/Shanghai','MM/DD') order by x2.starts_at) dates
+     from attends a join matches x2 on x2.id = a.match_id join members m on m.id = a.member_id
+     where a.status = '노쇼' and not coalesce(x2.canceled,false) and extract(year from x2.starts_at at time zone 'Asia/Shanghai') = y
+     group by m.id, m.name, m.photo) t),'[]'::jsonb));
+ end if;
+
+ -- 출석 확인 저장: ids = 안 온 사람 (참석자 중에서). 빠진 사람은 다시 참석으로
+ select * into x from matches where id = (p_d->>'id')::bigint;
+ if x.id is null then return _err('없는 경기입니다'); end if;
+ if coalesce(x.canceled,false) then return _err('취소된 경기입니다'); end if;
+ if x.starts_at > now() then return _err('경기가 시작된 뒤에 확인할 수 있어요'); end if;
+ ids := coalesce(array(select (v)::bigint from jsonb_array_elements_text(case when jsonb_typeof(p_d->'ids') = 'array' then p_d->'ids' else '[]'::jsonb end) v), '{}');
+ update attends set status = case when member_id = any(ids) then '노쇼' else '참석' end
+  where match_id = x.id and status in ('참석','노쇼');
+ update matches set att_checked_at = now(), att_checked_by = me.name, att_noti = true where id = x.id;
+ return jsonb_build_object('ok', true, 'noshow', (select count(*) from attends where match_id = x.id and status = '노쇼'));
+end $$;
+grant execute on function noshow(text,jsonb) to anon, authenticated;
+
+-- 경기 2시간 뒤: 운영진에게 출석 확인 알림 (한 번)
+create or replace function _attcheck_tick() returns void language plpgsql security definer set search_path=public as $$
+declare x matches;
+begin
+ for x in select * from matches where not coalesce(canceled,false) and not coalesce(att_noti,false) and att_checked_at is null
+   and starts_at < now() - interval '2 hours' and starts_at > now() - interval '3 days'
+   and exists(select 1 from attends a where a.match_id = matches.id and a.status = '참석') loop
+  perform _notify(_ids(array['회장','부회장','총무','감독','코치']), '✅ 출석 확인',
+   to_char(x.starts_at at time zone 'Asia/Shanghai','MM/DD')||' '||coalesce(x.title,'경기')||' · 참석 누르고 안 온 사람만 체크해 주세요', '#/match/'||x.id);
+  update matches set att_noti = true where id = x.id;
+ end loop;
+exception when others then null;
+end $$;
+revoke all on function _attcheck_tick() from public, anon, authenticated;
+do $cron5$ begin
+ create extension if not exists pg_cron with schema pg_catalog;
+ perform cron.schedule('wkfc-attcheck', '*/10 * * * *', 'select public._attcheck_tick()');
+exception when others then raise notice '출석 확인 알림 예약 실패: %', sqlerrm;
+end $cron5$;
+-- 이미 지난 경기에는 알림을 보내지 않음 (설치 시점 기준)
+update matches set att_noti = true where starts_at < now() - interval '2 hours' and not coalesce(att_noti,false);
 
 select '설치 완료' as result;

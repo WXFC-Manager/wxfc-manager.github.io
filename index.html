@@ -259,7 +259,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WKFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612281102';
+const APPVER = '202612291045';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -2152,10 +2152,14 @@ async function attendRank(){
         <div class="grow"><div style="font-weight:700">${esc(x.name)}${x.role && x.role != '회원' ? ` <span class="sub" style="display:inline;margin:0">${esc(x.role)}</span>` : ''}</div>
         <div class="sub" style="margin:0">출석률 ${x.rate != null ? x.rate + '%' : '–'} <span style="color:#4E5968">(${x.cnt}/${x.total})</span></div></div>
         <b style="font-size:17px;white-space:nowrap">${x.cnt}<span style="font-size:13px;font-weight:500;color:#4E5968">번</span></b></div>`).join('')}</div>
-      <div class="hint" style="margin:8px 4px 0">참석으로 출책한 경기만 세요. 출석률은 가입한 달부터 열린 경기 기준이에요.</div>`
+      <div class="hint" style="margin:8px 4px 0">참석으로 출책한 경기만 세요 (노쇼 제외). 출석률은 가입한 달부터 열린 경기 기준이에요.</div>`
     : empty(r.year + '년에는 아직 지난 경기가 없어요')}
+    <div id="nsbox"></div>
     <a class="btn b-ghost" style="text-align:center;margin-top:16px" href="#/matches">일정으로 돌아가기</a>`);
   $('#rky').onchange = e => { RKY = +e.target.value; attendRank() };
+  if(isStaff()) rpc('noshow', { p_token: TOKEN, p_d: { act: 'stats', year: r.year } }).then(N => { const b = $('#nsbox'); if(!b || !N || N.err) return;
+    b.innerHTML = card('🚫 노쇼 기록', `<div class="hint" style="margin:0 0 8px">운영진만 보여요 · ${N.year}년 출석 확인한 경기 ${N.checked}번 기준</div>`
+      + (N.list.length ? N.list.map(x => `<div class="it"><span style="flex:none">${avi(x.photo, 32, x.name)}</span><div class="grow">${esc(x.name)}<div class="sub" style="margin:0">${x.dates.join(' · ')}</div></div><b style="color:#C8102E">${x.cnt}번</b></div>`).join('') : '<div class="sub">노쇼가 없어요 👍</div>')) }).catch(() => {});
 }
 async function syncReq(){
   await api('syncRequest'); toast('요청했습니다. 10~20분 안에 새 영상을 가져옵니다'); videosPage();
@@ -2277,6 +2281,7 @@ async function matchForm(id){
 async function matchDetail(id){
   const [r, mvr, lgr] = await Promise.all([api('match', { id:+id }), apiQuiet('videos', { match: +id }), rpc('guests', { p_token: TOKEN, p_action: 'list', p_d: { id: +id } }).catch(() => null)]), m = r.m, mv = (mvr && mvr.list) || [], LG = (lgr && lgr.list) || [];
   if(!m) return V(empty('없는 경기입니다'));
+  if(r.mine == '노쇼' && !isStaff()) r.mine = '불참';  // 노쇼 기록은 운영진만
   const by = s => r.att.filter(a => a.status == s), yes = by('참석'), gy = yes.reduce((t, a) => t + (a.guests || []).length, 0) + LG.length;
   const d = new Date(m.starts_at), dl = m.deadline || m.starts_at, past = new Date(m.starts_at) < new Date(Date.now() - 3 * 3600e3);
   const LAB = { '참석':'갈게요', '불참':'못 가요', '미정':'아직 몰라요' };
@@ -2312,11 +2317,17 @@ async function matchDetail(id){
       <div class="chips">${myG.map((g, i) => `<span class="chip" style="display:inline-flex;align-items:center;gap:6px">${esc(g)}<button class="btn b-ghost sm" style="width:30px;height:30px;padding:0;margin:0;border-radius:50%" aria-label="${esc(g)} 빼기" onclick="guestDel(${m.id},${i})">✕</button></span>`).join('') || '<span class="sub">데려오는 게스트가 없어요</span>'}</div>
       <form id="gadd" style="display:flex;gap:8px;margin-top:10px"><input id="gnm" maxlength="20" placeholder="게스트 이름" autocomplete="off" style="margin:0;flex:1"><button class="btn sm" style="width:auto;margin:0;white-space:nowrap">+ 추가</button></form>
       <div class="hint" style="margin-top:6px">이 경기에만 들어가요 · 인원 제한 없음</div></div>` : ''}
+    ${isStaff() && !m.canceled && new Date(m.starts_at) < new Date() && (yes.length || by('노쇼').length) ? `<div class="card" style="border:1.5px solid ${m.att_checked_at ? '#E5E8EB' : '#191F28'}"><div class="ct"><span>✅ 출석 확인</span><span class="sub" style="margin:0">운영진만 보여요</span></div>
+      <div class="hint" style="margin:0 0 8px">참석 누르고 <b>안 온 사람만</b> 체크하세요. 체크한 사람은 노쇼로 바뀌어 출석·연말 시상·MVP에서 빠져요.</div>
+      ${[...yes, ...by('노쇼')].map(a => `<label class="it" style="cursor:pointer;margin:0"><span style="flex:none">${avi(a.photo, 32)}</span><div class="grow">${esc(a.name)}</div><span class="sub" style="margin:0 6px 0 0">안 옴</span><input type="checkbox" class="nsck" value="${a.id}" ${a.status == '노쇼' ? 'checked' : ''} style="width:22px;height:22px;margin:0"></label>`).join('')}
+      <button class="btn" id="nssave" style="margin-top:10px">${m.att_checked_at ? '출석 확인 다시 저장' : '출석 확인 완료'}</button>
+      ${m.att_checked_at ? `<div class="hint" style="text-align:center">${esc(m.att_checked_by || '')} 확인 · ${fdt(m.att_checked_at)}</div>` : ''}</div>` : ''}
     <div class="card"><div class="ct"><span>출책 현황</span><span class="sub" style="margin:0">${m.open ? '마감 ' + mdhm(dl) : '마감됨'}</span></div>
       <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;text-align:center">${[['참석', yes.length + (gy ? '+' + gy : '')], ['불참', by('불참').length], ['미정', by('미정').length], ['미응답', r.missing.length]].map(([k, v]) => `<div style="background:var(--soft);border-radius:12px;padding:10px 4px"><div style="font-size:20px;font-weight:800">${v}</div><div class="sub" style="margin:0;font-size:12px">${k}</div></div>`).join('')}</div>
       <div class="sub" style="margin:14px 0 2px;font-weight:700">참석${gy ? ` (게스트 ${gy}명 포함 ${yes.length + gy}명)` : ''}</div>${rows(yes)}${LG.map(g => `<div class="it"><span class="lu-g" style="position:static;width:32px;height:32px;font-size:12px;flex:none">G</span><div class="grow">${esc(g.name)} <span class="tag t-wait">링크 신청</span>${g.note || g.contact ? `<div class="sub" style="margin:0">${esc([g.note, g.contact].filter(Boolean).join(' · '))}</div>` : ''}</div>${isStaff() ? `<button class="btn b-ghost sm" style="width:auto;margin:0" onclick="guestDelLink(${m.id},${g.id},'${esc(g.name)}')">지우기</button>` : ''}</div>`).join('')}
       <div class="sub" style="margin:14px 0 2px;font-weight:700">미정</div>${rows(by('미정'))}
       <div class="sub" style="margin:14px 0 2px;font-weight:700">불참</div>${rows(by('불참'))}
+      ${isStaff() && by('노쇼').length ? `<div class="sub" style="margin:14px 0 2px;font-weight:700;color:#C8102E">노쇼 · 운영진만 보여요</div>${rows(by('노쇼'))}` : ''}
       <div class="sub" style="margin:14px 0 2px;font-weight:700">아직 안 함</div><div class="txt">${r.missing.map(esc).join(', ') || '모두 출책했어요'}</div>
       ${isStaff() && r.missing.length && m.open ? '<button class="btn b-ghost" id="rmd">안 한 회원에게 알림 보내기</button>' : ''}
       <button class="btn b-ink" id="jl2">위챗 接龙 문구 복사</button></div>` : ''}
@@ -2337,6 +2348,8 @@ async function matchDetail(id){
   if($('#glink')) $('#glink').onclick = () => guestLinkCopy(m.id, `⚽ ${head}\n${m.venue || ''}${m.format ? ' · ' + m.format : ''}`);
   if(!m.canceled && !past) wxFill('#mwx', m.starts_at, true);
   if(!m.canceled && new Date(m.starts_at) < new Date()) mvpBox(m.id);
+  if($('#nssave')) $('#nssave').onclick = async () => { const ids = [...document.querySelectorAll('.nsck:checked')].map(x => +x.value);
+    const r2 = await rpc('noshow', { p_token: TOKEN, p_d: { id: m.id, ids } }); toast(r2.noshow ? `노쇼 ${r2.noshow}명 저장했어요` : '모두 출석으로 저장했어요'); matchDetail(id) };
   if($('#jl2')) $('#jl2').onclick = () => { let i = 0; copyText(`#接龙\n${head}\n${m.venue || ''}\n\n` + yes.map(a => [`${++i}. ${a.name}`, ...(a.guests || []).map(g => `${++i}. ${g} (게스트·${a.name})`)].join('\n')).join('\n') + LG.map(g => `\n${++i}. ${g.name} (게스트·링크 신청)`).join('') + `\n\n참석 ${yes.length}명${gy ? ' + 게스트 ' + gy + '명' : ''}`) };
   if($('#rmd')) $('#rmd').onclick = async () => { const x = await api('rsvpRemind', { id:m.id }); toast(`${x.n}명에게 알림을 보냈어요`) };
   if($('#gadd')) $('#gadd').onsubmit = async e => { e.preventDefault(); const n = $('#gnm').value.trim(); if(!n) return toast('게스트 이름을 넣으세요');

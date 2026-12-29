@@ -259,7 +259,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WKFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612291607';
+const APPVER = '202612291608';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -2474,8 +2474,8 @@ async function reqsPage(open){
   $('#rn').onclick = () => {
     $('#rf').innerHTML = `<label style="margin-top:12px">제목</label><input id="rt" placeholder="예) 토요일 경기 시간 변경 요청">
       <label>내용</label><textarea id="rb" placeholder="자세한 내용"></textarea>
-      <label style="display:flex;gap:8px;align-items:center;margin:10px 0 0;color:var(--ink);font-weight:500"><input type="checkbox" id="ra" style="width:22px;height:22px;margin:0">익명으로 쓰기 <span class="sub" style="margin:0">(회원·운영진 모두에게 이름이 안 보여요)</span></label>
-      <label style="display:flex;gap:8px;align-items:center;margin:8px 0 0;color:var(--ink);font-weight:500"><input type="checkbox" id="rsec" style="width:22px;height:22px;margin:0">🔒 비밀글 <span class="sub" style="margin:0">(나와 운영진만 볼 수 있어요)</span></label>
+      <label style="display:flex;gap:8px;align-items:center;margin:10px 0 0;color:var(--ink);font-weight:500"><input type="checkbox" id="ra" style="width:22px;height:22px;margin:0">익명으로 쓰기</label>
+      <label style="display:flex;gap:8px;align-items:center;margin:8px 0 0;color:var(--ink);font-weight:500"><input type="checkbox" id="rsec" style="width:22px;height:22px;margin:0">🔒 비밀글</label>
       <button class="btn b-green" id="rs">보내기</button>`;
     $('#rs').onclick = async e => { e.target.disabled = true;
       try { await rpc('mem', { p_token: TOKEN, p_action: 'req', p_d: { title:$('#rt').value.trim(), body:$('#rb').value, anon:$('#ra').checked, secret:$('#rsec').checked } }); DIRTY = false; toast('요청을 보냈습니다'); reqsPage() } catch(x){ e.target.disabled = false } };

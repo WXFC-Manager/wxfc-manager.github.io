@@ -1,4 +1,4 @@
--- 패치 (12/29 오후 이후 새 변경분만): 앱 버전 관리
+-- 패치 (12/29 오후 이후 새 변경분만): 앱 버전 관리 + 요청사항 수정·보존기간
 -- 12/29까지의 변경(patch.sql · patch2.sql · patch3.sql)은 모두 적용 확인됨 (verify.sql 21개 ✅)
 set search_path=public, extensions;
 
@@ -19,9 +19,12 @@ begin
 end $$;
 grant execute on function appver(text,int) to anon, authenticated;
 
+
+-- ===== 요청사항 (12/29): 작성자 수정·삭제 + '완료' 후 90일 보존 =====
+alter table reqs add column if not exists edited_at timestamptz;
 create or replace function mem(p_token text, p_action text, p_d jsonb default '{}') returns jsonb
 language plpgsql security definer set search_path=public, extensions as $$
-declare me members; t members; boss boolean; vice boolean; sec boolean; nr text; xid bigint;
+declare me members; t members; boss boolean; vice boolean; sec boolean; nr text; xid bigint; rq reqs;
 begin
  select x.* into me from sessions s join members x on x.id = s.member_id
   where s.token::text = p_token and x.approved and s.created_at > now() - interval '180 days';
@@ -34,6 +37,30 @@ begin
   insert into reqs(by_id,by_name,title,body) values(me.id, me.name, left(trim(p_d->>'title'),200), left(coalesce(p_d->>'body',''),5000)) returning id into xid;
   perform _notify(_ids(array['회장','부회장','총무','감독','코치']), '회원 요청사항', me.name||': '||trim(p_d->>'title'), '#/req/'||xid);
   return jsonb_build_object('id', xid);
+ end if;
+
+ -- 요청사항 목록 (누구나) · 보존기간: '완료' 처리 후 90일 지나면 자동 삭제
+ if p_action = 'reqs' then
+  delete from reqs where status = '완료' and coalesce(updated_at, created_at) < now() - interval '90 days';
+  return jsonb_build_object('keep_days', 90, 'list', coalesce((select jsonb_agg(z) from (
+   select id, by_name, title, body, status, reply, replied_by, created_at, updated_at, edited_at, coalesce(by_id = me.id, false) as mine,
+    case when status = '완료' then coalesce(updated_at, created_at) + interval '90 days' end as del_at
+   from reqs order by id desc limit 300) z),'[]'::jsonb));
+ end if;
+ -- 내 요청 고치기('완료' 전까지, 작성자) · 지우기(작성자 또는 운영진)
+ if p_action in ('req_edit','req_del') then
+  select * into rq from reqs where id = (p_d->>'id')::bigint;
+  if rq.id is null then return _err('없는 요청입니다'); end if;
+  if p_action = 'req_edit' then
+   if rq.by_id is distinct from me.id then return _err('작성한 사람만 고칠 수 있어요'); end if;
+   if rq.status = '완료' then return _err('완료된 요청은 고칠 수 없어요'); end if;
+   if coalesce(trim(p_d->>'title'),'') = '' then return _err('제목을 입력하세요'); end if;
+   update reqs set title = left(trim(p_d->>'title'),200), body = left(coalesce(p_d->>'body',''),5000), edited_at = now() where id = rq.id;
+  else
+   if rq.by_id is distinct from me.id and not (me.role in ('회장','부회장','총무','감독','코치') or coalesce(me.dev,false)) then return _err('작성한 사람이나 운영진만 지울 수 있어요'); end if;
+   delete from reqs where id = rq.id;
+  end if;
+  return jsonb_build_object('ok', true);
  end if;
 
  boss := me.role = '회장' or coalesce(me.dev,false);

@@ -72,11 +72,11 @@ begin
  if p_action = 'reqs' then
   delete from reqs where status = '완료' and coalesce(updated_at, created_at) < now() - interval '90 days';
   return jsonb_build_object('keep_days', 90, 'list', coalesce((select jsonb_agg(z) from (
-   -- 비밀글: 작성자·운영진만 내용 · 익명: 이름 숨김 (운영진에게도, root만 작성자 확인)
+   -- 비밀글: 작성자·운영진만 내용 · 익명: 이름 숨김
    select id, status, created_at, updated_at, edited_at, coalesce(anon,false) anon, coalesce(secret,false) secret, mine, locked,
     case when locked then '🔒 비밀글입니다' else title end as title, case when locked then null else body end as body,
     case when locked then null else reply end as reply, case when locked then null else replied_by end as replied_by,
-    case when coalesce(anon,false) then case when mine then '익명 (나)' when coalesce(me.dev,false) then '익명 · 작성자 '||by_name||' (root만 보임)' else '익명' end else by_name end as by_name,
+    case when coalesce(anon,false) then case when mine then '익명 (나)' when coalesce(me.dev,false) then '익명 · '||by_name else '익명' end else by_name end as by_name,
     case when status = '완료' then coalesce(updated_at, created_at) + interval '90 days' end as del_at
    from (select r.*, coalesce(r.by_id = me.id, false) as mine,
      coalesce(r.secret,false) and r.by_id is distinct from me.id and not (me.role in ('회장','부회장','총무','감독','코치') or coalesce(me.dev,false)) as locked

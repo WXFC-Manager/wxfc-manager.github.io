@@ -408,4 +408,34 @@ begin
  return _err('알 수 없는 요청');
 end $$;
 grant execute on function venue(text,text,jsonb) to anon, authenticated;
+-- ===== 보안 강화: 외부에서 직접 부를 수 있는 함수·테이블을 앱이 쓰는 것만 남김 =====
+do $$ declare f record; s text; begin
+ -- 1) public 스키마 함수 실행 권한을 모두 회수 (확장 기능 소유 함수는 제외)
+ for f in select p.oid::regprocedure as sig from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname = 'public' and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e') loop
+  execute format('revoke all on function %s from public, anon, authenticated', f.sig);
+ end loop;
+ -- 2) 앱·자동화가 실제로 부르는 입구 함수만 다시 허용
+ foreach s in array array['ping()','login(text,text,text)','api(text,text,jsonb)','video_sync(text,jsonb,jsonb)',
+   'back_taken(text)','ride(text,text,jsonb)','ledger(text,integer)','webpush(text,text,jsonb)','webpush_work(text,text,jsonb)',
+   'ops(text,text,jsonb)','leaving(text)','settle(text,text,jsonb)','guest_pub(text,jsonb)','guests(text,text,jsonb)',
+   'awards(text,text,jsonb)','register(text,text,text,text,text,text,text,text,boolean)','refs(text,text,jsonb)',
+   'meetups(text,text,jsonb)','vc(text,text,jsonb)','duespay(text,text,jsonb)','payok(text,jsonb)','appver(text,integer)',
+   'mem(text,text,jsonb)','npoll(text,text,jsonb)','noshow(text,jsonb)','venue(text,text,jsonb)','rules_doc(text)'] loop
+  if to_regprocedure(s) is not null then execute format('grant execute on function %s to anon, authenticated', s); end if;
+ end loop;
+ -- 3) 모든 테이블 RLS 켜기 + 익명 키로 테이블 직접 읽기/쓰기 차단 (앱은 함수로만 접근)
+ for f in select c.oid::regclass as t from pg_class c join pg_namespace n on n.oid = c.relnamespace
+   where n.nspname = 'public' and c.relkind in ('r','p') loop
+  execute format('alter table %s enable row level security', f.t);
+ end loop;
+ execute 'revoke all on all tables in schema public from anon, authenticated';
+ execute 'revoke all on all sequences in schema public from anon, authenticated';
+ -- 4) 앞으로 새로 만드는 함수·테이블도 기본은 잠금 (필요한 것만 명시적으로 허용)
+ execute 'alter default privileges in schema public revoke all on tables from anon, authenticated';
+ execute 'alter default privileges in schema public revoke all on sequences from anon, authenticated';
+ execute 'alter default privileges in schema public revoke execute on functions from anon, authenticated';
+ execute 'alter default privileges revoke execute on functions from public';
+end $$;
+
 select '4/4 설치 완료' as result;

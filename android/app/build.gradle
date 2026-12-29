@@ -2,12 +2,13 @@ plugins { id 'com.android.application' }
 android {
   namespace 'cn.wxfc.manager'
   compileSdk 34
+  buildFeatures { buildConfig true }
   defaultConfig {
     applicationId 'cn.wxfc.manager'
     minSdk 26
     targetSdk 34
     versionCode((System.getenv('VCODE') ?: '1').toInteger())
-    versionName '1.0'
+    versionName(System.getenv('VCODE') ?: '1')
   }
   signingConfigs {
     release {

@@ -259,7 +259,7 @@ const SB_URL = 'https://yksmqlinnirkimwimxnh.supabase.co';
 const SB_KEY = 'sb_publishable_0w85YQNiY0vALbVhtX4ehg_GGp2X2z4';
 const CLUB = 'WKFC';
 // 새 버전 자동 반영: 앱·브라우저가 예전 화면을 저장해 둬도, 열 때마다 version.txt 를 확인해서 바뀌었으면 새로 불러옴
-const APPVER = '202612291501';
+const APPVER = '202612291549';
 async function checkVer(){
   try {
     const r = await fetch('version.txt?' + Date.now(), { cache: 'no-store' }); if(!r.ok) return;
@@ -632,6 +632,17 @@ const safeUrl = u => /^https:\/\/[^\s"'<>]+$/i.test(String(u || '')) ? String(u)
 const safeLink = l => /^#\/[\w\/-]{0,64}$/.test(String(l || '')) ? l : '#/';
 // 운영진 알림 앱(APK)에 로그인 정보 전달
 const IN_APP = / WXFCApp\//.test(navigator.userAgent);
+// 앱 버전 = 빌드 번호. 버전을 알려 주지 않는 옛 앱은 기능으로 구분 (QR 사진 저장이 있으면 7번, 없으면 6번 이하)
+const APPV = (() => { if(!window.WXFCApp) return 0; try { if(WXFCApp.appVersion) return +WXFCApp.appVersion() } catch(_){}
+  const m = navigator.userAgent.match(/WKFCVer\/(\d+)/); return m ? +m[1] : WXFCApp.saveImage ? 7 : 6 })();
+let APPLATEST = null;
+async function appLatest(){ if(APPLATEST) return APPLATEST; try { APPLATEST = +(await (await fetch('app/wxfc.apk.ver?t=' + Date.now(), { cache: 'no-store' })).text()).trim() || 0 } catch(_){ APPLATEST = 0 } return APPLATEST }
+function appReport(){ if(!APPV || !TOKEN || sessionStorage.getItem('appver') == String(APPV)) return;
+  rpc('appver', { p_token: TOKEN, p_ver: APPV }).then(r => { if(r && r.ok) sessionStorage.setItem('appver', String(APPV)) }).catch(() => {}) }
+async function verLine(){ const b = $('#verline'); if(!b) return; const L = await appLatest(), and = /Android/i.test(navigator.userAgent);
+  const app = APPV ? (L && APPV < L ? `앱 v${APPV} · <a class="link" href="app/wxfc.apk">새 버전 v${L} 받기</a> (기존 앱을 지우고 설치)` : `앱 v${APPV} (최신)`)
+    : and ? `앱 미설치 · <a class="link" href="app/wxfc.apk">알림 앱 받기${L ? ' v' + L : ''}</a>` : '사이트로 이용 중';
+  b.innerHTML = `사이트 ${APPVER.slice(2, 4)}.${APPVER.slice(4, 6)}.${APPVER.slice(6, 8)} ${APPVER.slice(8, 10)}:${APPVER.slice(10, 12)} · ${app}` }
 function appToken(v){ try { if(window.WXFCApp) window.WXFCApp.setToken(v || '') } catch(e){} }
 const thumbs = list => (list||[]).filter(f=>f.img!==false).map(f => `<a href="${esc(safeUrl(f.url))}" target="_blank" rel="noopener noreferrer"><img class="thumb" src="${esc(safeUrl(f.url))}" loading="lazy"></a>`).join('');
 const fileRow = (f, delAttr) => `<div class="file"><span class="fn">${esc(f.name)}</span>${delAttr ? `<span class="del" ${delAttr}>삭제</span>` : `<a class="link" rel="noopener noreferrer" href="${esc(safeUrl(f.url))}" target="_blank">열기</a>`}</div>`;
@@ -772,7 +783,7 @@ async function home(){
       <a class="btn b-ghost sm" href="#/report">결산 보기</a></div>
     ${h.dues_amount > 0 && h.mydue && h.mydue != '해당없음' ? `<a class="card" href="#/dues" style="display:flex;align-items:center;gap:12px"><div class="grow"><div class="sub" style="margin:0">이번 달 내 회비</div><div style="font-weight:800;font-size:18px">${yen(h.dues_amount)}</div></div>${dueTag(h.mydue)}</a>` : ''}`);
   a2hsHint();
-  if(nx) wxFill('#nxwx', nx.starts_at); startList(); homeMeetups();
+  if(nx) wxFill('#nxwx', nx.starts_at); startList(); homeMeetups(); appReport();
   rpc('awards', { p_token: TOKEN || '', p_action: 'state', p_d: {} }).then(r => { const b = $('#awbox'); if(!b || !r || !r.open) return; b.innerHTML = `<a class="card" href="#/awards/${r.open}" style="display:flex;align-items:center;gap:12px;background:#FFF4CC"><span style="font-size:28px">🏆</span><span class="grow"><b>${r.open} 연말 시상 발표</b><div class="sub" style="margin:2px 0 0;color:#5C4700">올해의 MVP·출석왕·카풀왕을 확인해 보세요</div></span>${ico('chev', 18)}</a>` }).catch(() => {});
   rpc('settle', { p_token: TOKEN || '', p_action: 'mine', p_d: {} }).then(r => { const l = (r && r.list) || [], b = $('#stodo'); if(!b || !l.length) return;
     b.innerHTML = `<a class="todo" href="#/report/${l[0].period}"><span class="n">${l.length}</span><span class="grow"><b>결산 발행 승인이 필요해요</b><div class="s">${esc(l[0].title)}${l.length > 1 ? ` 외 ${l.length - 1}건` : ''}</div></span>${ico('chev', 18)}</a>` }).catch(() => {});
@@ -2554,8 +2565,10 @@ async function mePage(sec){
       ${card('최근 알림', r.notis.slice(0, 3).map(notiRow).join('') || empty('알림이 없습니다'), r.notis.length > 3 ? '<a class="link" href="#/me/noti">전체 ›</a>' : '')}
       <div class="card" style="padding-top:12px;padding-bottom:6px"><div class="sub" style="font-weight:700;margin:4px 0 2px">내 메뉴</div>${mine}</div>
       ${adm ? `<div class="card" style="padding-top:12px;padding-bottom:6px"><div class="sub" style="font-weight:700;margin:4px 0 2px">관리</div>${adm}</div>` : ''}
+      <div class="sub" id="verline" style="text-align:center;margin:14px 0 0;font-size:13px"></div>
       <button style="display:block;margin:4px auto 0;padding:12px 16px;background:none;border:0;color:#636E7B;font:inherit;font-size:14px;text-decoration:underline;cursor:pointer" onclick="ask('로그아웃할까요?', { ok:'로그아웃', danger:true }).then(o => o && logout())">로그아웃</button>
       <div class="hint" style="margin-top:12px;text-align:center">브라우저 메뉴의 '홈 화면에 추가'를 누르면 앱처럼 쓸 수 있습니다.</div>`);
+    verLine(); appReport();
     if(unread) api('readAll').then(() => setBadge(0)).catch(()=>{});
     return;
   }
@@ -2622,7 +2635,9 @@ async function mePage(sec){
   if(sec == 'notice') return location.replace('#/notices');
 
   if(sec == 'members' && mgr){
-    const M = await rpc('mem', { p_token: TOKEN, p_action: 'list', p_d: {} }), P = M.perm || {}, U = M.users || [], ap = P.boss || P.vice;
+    const [M, LV] = await Promise.all([rpc('mem', { p_token: TOKEN, p_action: 'list', p_d: {} }), appLatest()]), P = M.perm || {}, U = M.users || [], ap = P.boss || P.vice;
+    const appTag = u => u.app_ver ? (LV && u.app_ver < LV ? `<span style="color:#B3261E">📱 v${u.app_ver} 옛 버전</span>` : `📱 v${u.app_ver}`) : '<span style="color:#8B95A1">앱 없음</span>';
+    const ACT = U.filter(u => u.approved && !u.left_at && !u.dev), AN = ACT.filter(u => u.app_ver).length, AL = ACT.filter(u => u.app_ver && (!LV || u.app_ver >= LV)).length;
     setTimeout(() => rpc('refs', { p_token: TOKEN, p_action: 'list', p_d: {} }).then(x => { const L = ((x && x.list) || []).filter(z => !z.approved && !z.left), b = $('#refpend'); if(!b || !L.length) return;
       b.innerHTML = `<div class="hint" style="margin:0 0 8px;background:var(--soft);border-radius:10px;padding:8px 10px">가입 신청 추천인 · ${L.map(z => `<b>${esc(z.name)}</b> ← ${esc(z.ref)}`).join(' · ')}</div>` }).catch(() => {}), 0);
     const opts = u => P.boss ? [...(P.dev ? ['회장'] : []), '회원', '부회장', '총무', '감독', '코치', '게스트'] : P.vice ? (['회장','부회장'].includes(u.role) ? null : ['회원', '총무', '감독', '코치', '게스트'])
@@ -2634,7 +2649,7 @@ async function mePage(sec){
     const row = u => {
       const kind = u.role == '게스트' ? '<span class="tag" style="background:#EEF0F3;color:#5F6B7A">게스트</span>' : '';
       const sub = !u.approved ? `가입 승인 대기 · ${u.role == '게스트' ? '게스트로 신청' : '정식 회원으로 신청'}`
-        : `${u.role != '게스트' && u.back_no ? '#' + esc(u.back_no) + ' · ' : ''}${u.role != '게스트' && u.size ? esc(u.size) + ' · ' : ''}${u.birth ? esc(u.birth.replace(/-/g, '.')) + ' · ' : ''}${esc(u.role)}${u.position ? ' · ' + esc(u.position) : ''}${u.video_admin && u.role != '회장' ? ' · 영상 관리' : ''}`;
+        : `${u.role != '게스트' && u.back_no ? '#' + esc(u.back_no) + ' · ' : ''}${u.role != '게스트' && u.size ? esc(u.size) + ' · ' : ''}${u.birth ? esc(u.birth.replace(/-/g, '.')) + ' · ' : ''}${esc(u.role)}${u.position ? ' · ' + esc(u.position) : ''}${u.video_admin && u.role != '회장' ? ' · 영상 관리' : ''} · ${appTag(u)}`;
       let act;
       if(!u.approved) act = `<select style="width:auto;margin:0;padding:7px 10px" onchange="mU('pending_guest',${u.id},{guest:this.value=='게스트'})">${['회원','게스트'].map(x => `<option ${(u.role == '게스트') == (x == '게스트') ? 'selected' : ''}>${x}</option>`).join('')}</select>`
         + (ap ? `<button class="btn b-green sm" onclick="mU('approve',${u.id})">승인</button><button class="btn b-red sm" onclick="rejU(${u.id},'${esc(u.name)}')">거절</button>` : '');
@@ -2647,7 +2662,10 @@ async function mePage(sec){
           + `<button class="btn b-ghost sm" onclick="more(${u.id},'${esc(u.name)}','${esc(u.position || '')}',${JSON.stringify(JSON.stringify({ b:u.back_no || '', s:u.size || '', sb:u.size_bot || '', g:u.role == '게스트' })).replace(/"/g, '&quot;')})">⋯</button>` }
       return `<div class="it">${avi(u.photo, 40)}<div class="grow">${esc(u.name)} ${kind}<div class="sub">${sub}</div></div><div class="row">${act}</div></div>` };
     MPERM = P;
-    return V(back + '<div id="refpend"></div>' + card('회원 관리', `<div class="hint" style="margin-bottom:8px">${guide}</div>` + U.filter(u => !u.left_at).map(row).join(''))
+    return V(back + '<div id="refpend"></div>' + `<div class="card" style="display:flex;align-items:center;gap:12px"><div class="grow"><div style="font-weight:800">📱 알림 앱 설치 ${AN}/${ACT.length}명</div>
+      <div class="sub" style="margin:2px 0 0">최신${LV ? ' v' + LV : ''} ${AL}명 · 옛 버전 ${AN - AL}명 · 앱으로 한 번이라도 접속한 사람 기준</div></div>
+      <button class="btn b-ghost sm" style="width:auto;margin:0" onclick="copyText('📱 WKFC 알림 앱 (안드로이드)\\n' + 'https://wxfc-manager.github.io/app/wxfc.apk' + '\\n위챗에서 안 열리면 ··· → 브라우저에서 열기')">받기 링크 복사</button></div>`
+      + card('회원 관리', `<div class="hint" style="margin-bottom:8px">${guide}</div>` + U.filter(u => !u.left_at).map(row).join(''))
       + (() => { const L = U.filter(u => u.left_at).sort((a, b) => String(b.left_at).localeCompare(String(a.left_at)) || a.name.localeCompare(b.name));
         return `<details class="card" id="leftbox" style="padding:14px 18px"${LEFTOPEN ? ' open' : ''}><summary style="cursor:pointer;font-weight:800;font-size:16px;list-style:none;display:flex;align-items:center;justify-content:space-between">탈퇴자 명단 (${L.length}명)<span class="sub" style="margin:0;font-weight:600">${LEFTOPEN ? '접기 ▴' : '더보기 ▾'}</span></summary><div style="margin-top:10px"><div class="hint" style="margin-bottom:8px">회원 삭제를 누르면 여기로 옮겨져요 (휴지통). 로그인·명단·알림에서 빠지고 기록은 남아요. <b>완전 삭제</b>해야 정말로 지워져요.</div>`
           + (L.map(u => `<div class="it">${avi(u.photo, 40)}<div class="grow">${esc(u.name)}<div class="sub" style="margin:0">${u.back_no ? '#' + esc(u.back_no) + ' · ' : ''}탈퇴 ${esc(String(u.left_at).replace(/-/g, '.'))}</div></div>

@@ -30,6 +30,22 @@ end $$;
 drop trigger if exists guest_switch on members;
 create trigger guest_switch after insert or update of role on members for each row execute function _guest_switch();
 
+-- ===== 앱 버전 관리 (12/29): 앱으로 접속하면 버전을 기록 · 회원 관리에서 설치 현황 =====
+alter table members add column if not exists app_ver int;
+alter table members add column if not exists app_seen timestamptz;
+create or replace function appver(p_token text, p_ver int) returns jsonb
+language plpgsql security definer set search_path=public as $$
+declare me members;
+begin
+ select m.* into me from sessions s join members m on m.id = s.member_id
+  where s.token::text = p_token and m.approved and s.created_at > now() - interval '180 days';
+ if me.id is null then return jsonb_build_object('err','다시 로그인해 주세요','auth',true); end if;
+ if p_ver is null or p_ver < 1 or p_ver > 100000 then return _err('버전 오류'); end if;
+ update members set app_ver = p_ver, app_seen = now() where id = me.id;
+ return jsonb_build_object('ok', true);
+end $$;
+grant execute on function appver(text,int) to anon, authenticated;
+
 create or replace function mem(p_token text, p_action text, p_d jsonb default '{}') returns jsonb
 language plpgsql security definer set search_path=public, extensions as $$
 declare me members; t members; boss boolean; vice boolean; sec boolean; nr text; xid bigint;
@@ -55,7 +71,7 @@ begin
  if p_action = 'list' then
   return jsonb_build_object('perm', jsonb_build_object('boss', boss, 'vice', vice, 'sec', sec, 'dev', coalesce(me.dev,false)),
    'users', coalesce((select jsonb_agg(t2) from (
-    select id,name,role,position,approved,coalesce(video_admin,false) video_admin,photo,coalesce(dev,false) dev,birth,left_at,back_no,size,size_bot
+    select id,name,role,position,approved,coalesce(video_admin,false) video_admin,photo,coalesce(dev,false) dev,birth,left_at,back_no,size,size_bot,app_ver,app_seen
     from members order by approved, id) t2),'[]'::jsonb));
  end if;
 

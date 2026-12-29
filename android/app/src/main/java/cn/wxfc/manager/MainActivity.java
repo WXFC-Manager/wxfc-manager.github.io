@@ -64,7 +64,7 @@ public class MainActivity extends Activity {
     s.setGeolocationEnabled(false);
     s.setSupportMultipleWindows(false);
     s.setJavaScriptCanOpenWindowsAutomatically(false);
-    s.setUserAgentString(s.getUserAgentString() + " WXFCApp/1");
+    s.setUserAgentString(s.getUserAgentString() + " WXFCApp/1 WKFCVer/" + BuildConfig.VERSION_CODE);
 
     web.addJavascriptInterface(new Bridge(), "WXFCApp");
     web.setWebViewClient(new WebViewClient() {
@@ -168,6 +168,9 @@ public class MainActivity extends Activity {
     }
 
     /** 알림이 제대로 오는지 점검: "noti=1;battery=1" (1=정상). 우리 사이트에서 온 호출만 받습니다. */
+    /** 앱 버전(빌드 번호) — 사이트에서 '앱 버전'으로 보여 주고 운영진이 설치 현황을 봄 */
+    @JavascriptInterface public int appVersion() { return BuildConfig.VERSION_CODE; }
+
     @JavascriptInterface public String notiStatus() {
       if (!isOurs(Uri.parse(curUrl))) return "";
       boolean noti = Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;

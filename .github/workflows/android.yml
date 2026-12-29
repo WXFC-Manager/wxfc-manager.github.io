@@ -34,6 +34,7 @@ jobs:
           cp "$RUNNER_TEMP/wxfc.apk" app/wxfc.apk
           sha256sum app/wxfc.apk | cut -d' ' -f1 > app/wxfc.apk.sha256
           date -u +%Y-%m-%dT%H:%MZ > app/wxfc.apk.date
+          echo "${{ github.run_number }}" > app/wxfc.apk.ver
           git config user.name apk-bot
           git config user.email apk-bot@users.noreply.github.com
           git add app

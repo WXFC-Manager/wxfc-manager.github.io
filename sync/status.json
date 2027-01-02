@@ -1,11 +1,11 @@
 {
- "at": "2027-01-02T06:06:10.208Z",
+ "at": "2027-01-02T15:19:01.910Z",
  "ok": true,
  "step": "done",
- "found": 1,
- "ready": 1,
- "new": 1,
- "linked": 1,
+ "found": 6,
+ "ready": 6,
+ "new": 5,
+ "linked": 6,
  "fields": [
   "docCode",
   "groupCode",
@@ -39,7 +39,7 @@
   "downloadStatus"
  ],
  "error": "",
- "mp4": 1,
+ "mp4": 6,
  "linkShape": {
   "type": "string",
   "objKeys": [],
@@ -52,5 +52,5 @@
   "hasSign": true,
   "len": 163
  },
- "removed": 0
+ "removed": 5
 }
